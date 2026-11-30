@@ -23,8 +23,8 @@ that is measured against SoccerNet-Tracking ground truth. The original runner is
 `scripts/run_pipeline_legacy.py`.
 
 ```
-detect (cached) → track (BoT-SORT) → PTZ camera calibration → pitch coordinates
-  → roles & teams → split tracks whose kit changes team → tracklet stitching → roles & teams
+detect (cached) → track (BoT-SORT + player re-ID) → PTZ camera calibration → pitch coordinates
+  → roles & teams → split tracks whose kit changes team → tracklet stitching (re-ID, gaps up to 30 s) → roles & teams
   → ball trajectory (+ zoomed second detection pass) → smoothing → control / possession / passes → player & team statistics
 ```
 
@@ -32,15 +32,15 @@ detect (cached) → track (BoT-SORT) → PTZ camera calibration → pitch coordi
 
 | Metric | Original pipeline | v2 |
 |---|---|---|
-| Tracking HOTA | 0.44 | **0.65** |
-| IDF1 (identity kept) | 0.49 | **0.79** |
-| ID switches per 30 s clip | 141 | **42** |
-| Team assignment | 82% | **97.6%** |
-| Goalkeeper precision / recall | 27% / — | **90% / 84%** |
+| Tracking HOTA | 0.44 | **0.70** |
+| IDF1 (identity kept) | 0.49 | **0.86** |
+| ID switches per 30 s clip | 141 | **33** |
+| Team assignment | 82% | **98.2%** |
+| Goalkeeper precision / recall | 27% / — | **93% / 90%** |
 | Ball within 10 px | 46% | **77%** |
 | Calibration: players projected at the right height (±25%) | — | **94%** |
-| Distance covered, median error | — | **6.7%** |
-| Pass F1 / turnover F1 | — | 0.65 / 0.54 |
+| Distance covered, median error | — | **4.8%** |
+| Pass F1 / turnover F1 | — | 0.66 / 0.56 |
 
 Possession and passes have no human labels in SoccerNet; they are scored against the same
 analytics run on ground-truth players and ball, so the numbers measure how much upstream errors
@@ -72,6 +72,22 @@ python scripts/train_detector.py --model models/detection/yolo26s.pt --imgsz 128
 
 Best weights go to `models/detection/fv_yolo26s_1280.pt` (classes: player, goalkeeper, referee,
 ball). Validation mAP peaks around epoch 3; later epochs overfit.
+
+### Player re-identification
+
+Kit colour separates teams but not teammates, so a small appearance model tells individual players
+apart (`src/tracking/reid.py`). It reuses the detector's backbone and is trained on ground-truth
+crops with negatives from the same clip (mostly teammates in the same kit). BoT-SORT uses it while
+tracking, and stitching uses it to rejoin a player after up to 30 s off screen.
+
+```bash
+python scripts/build_reid_dataset.py --split train --out data/cache/reid/train.npz
+python scripts/build_reid_dataset.py --split val   --out data/cache/reid/val.npz
+python scripts/train_reid.py --steps 4000          # ~10 min on Apple silicon
+```
+
+Weights go to `models/tracking/reid_yolo26s.pt`; without them the pipeline falls back to kit colour.
+On game 4 crops it ranks the right player first 93% of the time (66% before training).
 
 ### Evaluate and tune
 

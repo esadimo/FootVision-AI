@@ -35,7 +35,8 @@ def name(f):
     return rel(os.path.dirname(f).replace(os.sep + "*", "")) + (" (single clips)" if "*" in f else "")
 
 
-default_a = next((i for i, f in enumerate(files) if "outputs_test_v5" in f), 0)
+default_a = next((i for i, f in enumerate(files) if "outputs_test_v6" in f),
+                 next((i for i, f in enumerate(files) if "outputs_test_v5" in f), 0))
 c1, c2 = st.columns(2)
 fa = c1.selectbox("Results", files, index=default_a, format_func=name)
 fb = c2.selectbox("Compare with (optional)", [None] + files, format_func=lambda f: "—" if f is None else name(f))

@@ -110,10 +110,26 @@ class _Boxes:
 
 
 def make_tracker(cfg: Dict):
+    """
+    Build an Ultralytics tracker from a plain dict.  With with_reid=True and model=<path to a
+    src.tracking.reid checkpoint>, BoT-SORT uses our player re-ID embeddings for association.
+    """
     from ultralytics.trackers.track import TRACKER_MAP
-    args = SimpleNamespace(**cfg)
+    want_reid = bool(cfg.get("with_reid")) and cfg.get("model") not in (None, "auto")
+    args = SimpleNamespace(**{**cfg, "with_reid": False})
     args.device = "cpu"
-    return TRACKER_MAP[cfg["tracker_type"]](args=args)
+    tracker = TRACKER_MAP[cfg["tracker_type"]](args=args)
+    if want_reid:
+        from src.tracking.reid import embed_boxes, load_reid
+        model = load_reid(cfg["model"])
+        if model is not None:
+            def encoder(img, dets):
+                xywh = np.asarray(dets, float)[:, :4]
+                xyxy = np.c_[xywh[:, :2] - xywh[:, 2:] / 2, xywh[:, :2] + xywh[:, 2:] / 2]
+                return list(embed_boxes(model, img, xyxy)) if len(xyxy) else []
+            tracker.args.with_reid = True
+            tracker.encoder = encoder
+    return tracker
 
 
 def track_cached(seq: Sequence, dets: Dict[str, np.ndarray], cfg: Dict,
@@ -127,7 +143,8 @@ def track_cached(seq: Sequence, dets: Dict[str, np.ndarray], cfg: Dict,
     """
     tracker = make_tracker(cfg)
     if need_frames is None:
-        need_frames = str(cfg.get("gmc_method", "none")).lower() not in ("none", "")
+        need_frames = (str(cfg.get("gmc_method", "none")).lower() not in ("none", "")
+                       or bool(getattr(tracker.args, "with_reid", False)))
     sel = np.isin(dets["cls"], list(classes))
     fr, xyxy, conf, cls = dets["frame"][sel], dets["xyxy"][sel], dets["conf"][sel], dets["cls"][sel]
     order = np.argsort(fr, kind="stable")
