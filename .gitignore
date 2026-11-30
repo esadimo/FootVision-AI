@@ -101,6 +101,8 @@ outputs_test_v3/
 outputs_v2/
 outputs_test_v4/
 outputs_test_v5/
+outputs_test_v6/
+outputs_test_v*.txt
 outputs_ui/
 outputs/*_web.mp4
 .claude/

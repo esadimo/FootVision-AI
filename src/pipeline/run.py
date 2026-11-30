@@ -2,7 +2,7 @@
 src.pipeline.run — the accurate single-pass FootVision pipeline for one sequence.
 
     detect (cached)  →  track (BoT-SORT)  →  calibrate (PTZ camera, automatic)
-      →  pitch coordinates  →  roles & teams  →  tracklet stitching  →  roles & teams
+      →  pitch coordinates  →  roles & teams  →  tracklet stitching (player re-ID)  →  roles & teams
       →  ball trajectory (offline DP)  →  smoothing  →  control / possession / passes
       →  player & team statistics  →  outputs (+ legacy phase-file names)
 """
@@ -30,6 +30,7 @@ from src.teams.team_clusterer import extract_features
 from src.teams.track_splitter import SplitParams, split_team_switches
 from src.tracking.ball_trajectory import BallTrajectoryParams, solve_ball_trajectory
 from src.tracking.ball_zoom import load_or_zoom
+from src.tracking.reid import load_reid, mean_embeddings, track_embeddings
 from src.tracking.stitching import StitchParams, foot_points_pitch, stitch_tracklets
 
 
@@ -44,10 +45,14 @@ class PipelineConfig:
     tracker: Dict = field(default_factory=lambda: {
         "tracker_type": "botsort", "track_high_thresh": 0.35, "track_low_thresh": 0.1, "new_track_thresh": 0.25,
         "track_buffer": 30, "match_thresh": 0.9, "fuse_score": True, "gmc_method": "sparseOptFlow",
-        "proximity_thresh": 0.5, "appearance_thresh": 0.8, "with_reid": False, "model": "auto"})
+        "proximity_thresh": 0.2, "appearance_thresh": 0.8, "with_reid": True,
+        "model": "models/tracking/reid_yolo26s.pt"})   # player re-ID (src/tracking/reid.py); falls back if missing
     mask_conf: float = 0.3            # detections used to mask people during calibration
     H_init: Optional[str] = None      # optional manual first-frame homography (else fully automatic)
-    stitch: StitchParams = field(default_factory=StitchParams)
+    reid_model: str = "models/tracking/reid_yolo26s.pt"   # appearance for stitching ("" = kit colour only)
+    stitch: StitchParams = field(default_factory=lambda: StitchParams(
+        max_gap=250, w_app=2.0, app_metric="cos", app_gate=0.55, app_gate_long=0.35, reid_max_gap=750))
+    stitch_kit: StitchParams = field(default_factory=StitchParams)   # used when no re-ID model is available
     ball: BallTrajectoryParams = field(default_factory=BallTrajectoryParams)
     events: EventParams = field(default_factory=EventParams)
     split_teams: bool = True          # cut tracks whose kit flips team (identity swaps between opponents)
@@ -146,12 +151,20 @@ def run_sequence(seq_dir: str, out_root: str = "outputs", cfg: PipelineConfig = 
         n0 = tracks.track_id.nunique()
         tracks = split_team_switches(first, read, model, cfg.split)[tracks.columns]
         log(f"  team-switch split: {n0} → {tracks.track_id.nunique()} tracks")
-    feats = extract_features(read, tracks, max_per_track=30)
-    app = {int(k): v / np.linalg.norm(v) for k, v in
-           feats.groupby("track_id").feat.apply(lambda s: np.mean(np.stack(s.values), 0)).items()}
+    reid = load_reid(cfg.reid_model) if cfg.reid_model else None
+    if reid is not None:
+        app = mean_embeddings(track_embeddings(reid, read, tracks))
+        sp = cfg.stitch
+    else:
+        feats = extract_features(read, tracks, max_per_track=30)
+        app = {int(k): v / np.linalg.norm(v) for k, v in
+               feats.groupby("track_id").feat.apply(lambda s: np.mean(np.stack(s.values), 0)).items()}
+        sp = cfg.stitch_kit
     first = assign_roles_and_teams(tracks, read, pitch_len=L, pitch_wid=W)
     lab = first.groupby("track_id").apply(lambda g: f"{g.role.iloc[0]}:{g.team.iloc[0]}").to_dict()
-    tracks = stitch_tracklets(tracks, H, labels=lab, appearance=app, p=cfg.stitch)
+    n0 = tracks.track_id.nunique()
+    tracks = stitch_tracklets(tracks, H, labels=lab, appearance=app, p=sp)
+    log(f"  stitching ({'re-ID' if reid is not None else 'kit colour'}): {n0} → {tracks.track_id.nunique()} tracks")
     tracks = foot_points_pitch(tracks.drop(columns=["pitch_x", "pitch_y"], errors="ignore"), H)
     tracks = assign_roles_and_teams(tracks, read, pitch_len=L, pitch_wid=W)
 

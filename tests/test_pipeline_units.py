@@ -220,3 +220,30 @@ def test_calibration_confidence_flags_clips_with_many_bad_frames():
     assert calibration_confidence({"self_check": [0.9] * 8 + [0.2] * 2})["calibration_low_confidence"] is False
     assert calibration_confidence({"self_check": [0.9] * 6 + [0.2] * 4})["calibration_low_confidence"] is True
     assert calibration_confidence({})["calibration_self_check"] is None
+
+
+def test_reid_stitching_gates_on_appearance_and_allows_long_gaps():
+    a = _frag(1, range(1, 50), 40.0, 0.0)
+    b = _frag(2, range(400, 450), 45.0, 0.0)              # 14 s later: beyond the positional max_gap
+    lab = {1: "player:A", 2: "player:A"}
+    p = StitchParams(max_gap=125, app_metric="cos", app_gate=0.55, app_gate_long=0.35, reid_max_gap=750)
+    same = {1: np.array([1.0, 0.0]), 2: np.array([0.95, np.sqrt(1 - 0.95 ** 2)])}   # cos distance 0.05
+    other = {1: np.array([1.0, 0.0]), 2: np.array([0.3, np.sqrt(1 - 0.09)])}         # cos distance 0.7
+    assert stitch_tracklets(pd.concat([a, b]), {}, labels=lab, appearance=same, p=p).track_id.nunique() == 1
+    assert stitch_tracklets(pd.concat([a, b]), {}, labels=lab, appearance=other, p=p).track_id.nunique() == 2
+    # without appearance a long gap is never bridged
+    assert stitch_tracklets(pd.concat([a, b]), {}, labels=lab, appearance=None, p=p).track_id.nunique() == 2
+
+
+def test_appearance_split_cuts_where_the_person_changes():
+    from src.tracking.reid import ReidSplitParams, split_appearance_switches
+    rng = np.random.default_rng(0)
+    f = np.arange(1, 121, 3)
+    u, v = np.eye(8)[0], np.eye(8)[1]
+    E = [(u if k < 20 else v) + rng.normal(0, 0.05, 8) for k in range(len(f))]
+    emb = pd.DataFrame({"frame": f, "track_id": 7, "emb": [e / np.linalg.norm(e) for e in E]})
+    tracks = pd.DataFrame({"frame": np.arange(1, 121), "track_id": 7})
+    t, e, n = split_appearance_switches(tracks, emb, ReidSplitParams(min_side=8, min_dist=0.3))
+    assert n == 1 and t.track_id.nunique() == 2
+    cut = t[t.track_id != 7].frame.min()
+    assert abs(cut - f[20]) <= 3

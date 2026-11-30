@@ -36,6 +36,13 @@ class StitchParams:
     max_cost: float = 1.5
     fps: float = 25.0
     min_len: int = 3
+    # re-ID mode (appearance = player embeddings from src.tracking.reid): appearance is measured as
+    # cosine distance, links above app_gate are refused, and gaps up to reid_max_gap are allowed
+    # (positions say little after several seconds; a distinctive appearance still does).
+    app_metric: str = "l2"      # "l2" (kit colour, legacy) | "cos" (re-ID)
+    app_gate: Optional[float] = None
+    reid_max_gap: Optional[int] = None
+    app_gate_long: float = 0.25  # stricter gate for links longer than max_gap
 
 
 def foot_points_pitch(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray]) -> pd.DataFrame:
@@ -87,6 +94,7 @@ def stitch_tracklets(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray],
     s = _summaries(t, p.fps)
     s = s[s.n >= p.min_len]
     ids = list(s.index)
+    max_gap = max(p.max_gap, p.reid_max_gap or 0) if p.app_metric == "cos" else p.max_gap
     links = []
     for a in ids:
         A = s.loc[a]
@@ -95,7 +103,7 @@ def stitch_tracklets(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray],
                 continue
             B = s.loc[b]
             gap = B.start - A.end
-            if gap <= 0 or gap > p.max_gap:
+            if gap <= 0 or gap > max_gap:
                 continue
             if labels is not None and labels.get(a) != labels.get(b):
                 continue
@@ -110,9 +118,20 @@ def stitch_tracklets(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray],
             reach = p.base_m + p.vmax_mps * dt
             if d > reach:
                 continue
-            cost = d / reach + p.gap_weight * gap
-            if appearance is not None and a in appearance and b in appearance:
-                cost += p.w_app * float(np.linalg.norm(appearance[a] - appearance[b])) / 2.0
+            has_app = appearance is not None and a in appearance and b in appearance
+            if gap > p.max_gap and not has_app:
+                continue
+            cost = d / reach + p.gap_weight * min(gap, p.max_gap)
+            if has_app:
+                if p.app_metric == "cos":
+                    ad = 1.0 - float(appearance[a] @ appearance[b])
+                    if p.app_gate is not None and ad > p.app_gate:
+                        continue
+                    if gap > p.max_gap and ad > p.app_gate_long:
+                        continue
+                else:
+                    ad = float(np.linalg.norm(appearance[a] - appearance[b])) / 2.0
+                cost += p.w_app * ad
             if cost <= p.max_cost:
                 links.append((cost, a, b))
     links.sort()
