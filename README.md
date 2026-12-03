@@ -177,7 +177,7 @@ unchanged scores). On the 18 BAS clips 19 tracks become `other`; every changed t
 (warm-up groups and staff → `other`, missed flag linesmen → referee). Not yet caught: a substitute whose
 bib clusters with a team kit, and a manager standing alone in the technical area.
 
-**Minimap.** The video's 2D pitch is an EA FC-style minimap at the bottom centre: pitch with a 6 m
+**Minimap.** The video's 2D pitch is an EA FC-style minimap in the bottom-left corner: pitch with a 6 m
 run-off strip (linesmen and throw-ins appear off the pitch instead of pinned to the line), team kit
 colours, referees in a colour distinct from both teams, the ball in white and the player on the ball
 enlarged. The Match page's pitch view shows the same run-off strip.

@@ -208,8 +208,8 @@ def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_co
         m_text = f"TEAM A: {shape('A')}   |   TEAM B: {shape('B')}"
         cv2.putText(out, m_text, (950, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200,200,200), 1, cv2.LINE_AA)
 
-    mw, mh = minimap_size(int(w * 0.25), *dims)
-    mx0, my0 = (w - mw) // 2, h - mh - 22
+    mw, mh = minimap_size(int(w * 0.18), *dims)
+    mx0, my0 = 16, h - mh - 22                          # bottom-left corner, above the possession bar
 
     # 5. Event Popups (Phase 12)
     if p12:
@@ -226,12 +226,12 @@ def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_co
 
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
         ex = (w - tw) // 2
-        ey = my0 - 28
+        ey = h - 50                                     # bottom centre, clear of the minimap
         cv2.rectangle(out, (ex - 15, ey - th - 15), (ex + tw + 15, ey + 15), bg, cv2.FILLED)
         cv2.rectangle(out, (ex - 15, ey - th - 15), (ex + tw + 15, ey + 15), (255,255,255), 2)
         cv2.putText(out, text, (ex, ey), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2, cv2.LINE_AA)
 
-    # 7. Minimap (EA FC style): bottom centre, pitch with its run-off area
+    # 7. Minimap (EA FC style): bottom-left corner, pitch with its run-off area
     va, vb = vivid(TEAM_A_COLOR), vivid(TEAM_B_COLOR)
     team_col = {"Team A": va, "Team B": vb, "GK Team A": va, "GK Team B": vb,
                 "Referee": distinct_colour(REF_COLOR, [va, vb])}
