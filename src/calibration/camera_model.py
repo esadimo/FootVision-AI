@@ -437,7 +437,8 @@ def line_in3(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, min_pts: 
 
 def _fit_frame(H: np.ndarray, C: np.ndarray, cue, L=105.0, W=68.0) -> CameraParams:
     dc = decompose(H)
-    c = fit_to_homography(H, CameraParams(dc.rvec, dc.f, np.asarray(C, float), L=L, W=W))
+    c = fit_to_homography(H, CameraParams(dc.rvec, dc.f, np.asarray(C, float), L=L, W=W),
+                          (cue[1].shape[1], cue[1].shape[0]))
     for md in (30.0, 12.0, 5.0):
         c, _ = refine_camera(c, cue[0], cue[1], max_dist=md)
     return c
@@ -837,7 +838,7 @@ def fit_quality(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray,
     return q
 
 
-def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=(1920, 1080), top_k: int = 8,
+def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=None, top_k: int = 8,
                      verbose: bool = False, n_keep: int = 60, n_rerank: int = 600,
                      boxes: np.ndarray | None = None) -> tuple[CameraParams, float]:
     """
@@ -845,7 +846,7 @@ def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=(1920, 1080), top_k
     coarse template, then local line refinement of the best candidates.
     """
     df, valid = cue
-    w, h = size
+    w, h = size if size is not None else (valid.shape[1], valid.shape[0])   # the cue maps are frame-sized
     cx, cy = w / 2, h / 2
     T = template_points(2.0)                                 # coarse template (~360 pts)
     C = np.asarray(C_guess, float)
