@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,8 +9,6 @@ from src.calibration.line_tracker import template_points
 from src.teams.team_clusterer import assign_teams
 from src.tracking.ball_trajectory import solve_ball_trajectory
 from src.tracking.stitching import StitchParams, stitch_tracklets
-
-import cv2
 
 
 def _camera():
@@ -187,6 +186,25 @@ def test_possession_lapses_after_max_hold():
     assert (poss.possession == "A").all()
 
 
+def test_brief_touch_in_a_challenge_is_not_a_turnover():
+    from src.analytics.match_analytics import EventParams, possession_and_events
+
+    def run(segments, **kw):
+        rows = [(f, pid, team) for pid, team, s, e in segments for f in range(s, e + 1)]
+        ctrl = pd.DataFrame(rows, columns=["frame", "controller", "ctrl_team"]).assign(method="image")
+        ball = pd.DataFrame({"frame": np.arange(1, 301), "x": 1.0, "y": 1.0})
+        _, ev = possession_and_events(ctrl, ball, 300, EventParams(**kw))
+        return list(ev.event_type)
+
+    # A has it, B pokes it for 4 frames, A wins it straight back, then a real B spell
+    seq = [(1, "A", 1, 40), (2, "B", 45, 48), (3, "A", 50, 90), (4, "B", 150, 200), (5, "B", 230, 260)]
+    assert run(seq, min_spell=0, min_touch=0).count("Turnover") == 3
+    assert run(seq).count("Turnover") == 1
+    # an opponent touching the ball for a single episode of 3 frames is ignored even if A is slow to return
+    seq = [(1, "A", 1, 40), (2, "B", 41, 43), (3, "A", 100, 140), (4, "A", 200, 240)]
+    assert "Turnover" not in run(seq, min_touch=4)
+
+
 def test_refine_goalkeepers_uses_kit_distance_when_clustered_into_a_team():
     from src.pipeline.roles_teams import refine_goalkeepers
     f = np.arange(1, 101)
@@ -247,3 +265,73 @@ def test_appearance_split_cuts_where_the_person_changes():
     assert n == 1 and t.track_id.nunique() == 2
     cut = t[t.track_id != 7].frame.min()
     assert abs(cut - f[20]) <= 3
+
+
+def test_refine_officials_relabels_teamless_on_pitch_tracks_only():
+    from src.pipeline.roles_teams import refine_officials
+    def trk(tid, x, y, n=40):
+        return pd.DataFrame({"frame": np.arange(1, n + 1), "track_id": tid, "pitch_x": x, "pitch_y": y})
+    t = pd.concat([trk(1, 50, 30), trk(2, 50, 30), trk(3, 5, 34), trk(4, 50, 80), trk(5, 60, 20)])
+    roles = {1: "player", 2: "player", 3: "player", 4: "player", 5: "player"}
+    team_of = {1: "", 2: "A", 3: "", 4: "", 5: ""}
+    kit = {1: 3.0, 2: 0.5, 3: 3.0, 4: 3.0, 5: 1.0}
+    out = refine_officials(t, roles, team_of, kit_dist=kit)
+    assert out[1] == "referee"          # distinct kit, midfield
+    assert out[2] == "player"           # has a team
+    assert out[3] == "player"           # inside the penalty area (keeper / player territory)
+    assert out[4] == "player"           # off the pitch (bench, staff)
+    assert out[5] == "player"           # kit too close to a team
+
+
+def test_demote_goalkeepers_one_per_goal_and_not_in_midfield():
+    from src.pipeline.roles_teams import demote_goalkeepers
+    rows = []
+    for f in range(1, 101):
+        rows += [(f, 1, 3.0), (f, 2, 12.0), (f, 3, 50.0), (f, 4, 101.0)]   # 1, 2 overlap at the left goal
+    t = pd.DataFrame(rows, columns=["frame", "track_id", "pitch_x"])
+    roles = demote_goalkeepers(t, {1: "goalkeeper", 2: "goalkeeper", 3: "goalkeeper", 4: "goalkeeper"})
+    assert roles == {1: "goalkeeper", 2: "player", 3: "player", 4: "goalkeeper"}
+
+
+def test_header_counts_as_touch_only_when_the_ball_turns():
+    from src.analytics.match_analytics import EventParams, control_per_frame
+    f = np.arange(1, 41)
+    # ball flies right at head height past player 1, then (second half) bounces back off player 2's head
+    x = np.where(f <= 20, 100 + 20 * f, 100 + 20 * 40 - 20 * f).astype(float)
+    ball = pd.DataFrame({"frame": f, "x": x, "y": 110.0, "bx": np.nan, "by": np.nan})
+    people = pd.DataFrame([(fr, tid, "player", team, x1, 100, x1 + 40, 200, np.nan, np.nan)
+                           for fr in f for tid, team, x1 in ((1, "A", 260), (2, "B", 480))],
+                          columns=["frame", "track_id", "role", "team", "x1", "y1", "x2", "y2", "sx", "sy"])
+    off = control_per_frame(people, ball, EventParams(air_kink_deg=0))
+    on = control_per_frame(people, ball, EventParams())
+    assert (off.controller == -1).all()                          # head-height ball is never a feet touch
+    assert set(on.controller[on.controller >= 0]) == {2}         # only the header that turned the ball
+
+
+def test_short_pass_between_close_teammates_counts_but_id_swap_does_not():
+    from src.analytics.match_analytics import EventParams, possession_and_events
+    # player 1 controls frames 1-20, player 2 frames 21-40; the ball barely moves between the two episodes
+    f = np.arange(1, 41)
+    ball = pd.DataFrame({"frame": f, "x": 500.0, "y": 500.0, "bx": 50.0 + 0.01 * f, "by": 30.0})
+    def ctrl(gap_m):
+        return pd.DataFrame({"frame": f, "controller": np.where(f <= 20, 1, 2), "ctrl_team": "A", "method": "image",
+                             "px": np.where(f <= 20, 50.0, 50.0 + gap_m), "py": 30.0})
+    p = EventParams(fly_len=0)
+    _, ev = possession_and_events(ctrl(5.0), ball, 40, p)
+    assert list(ev.event_type) == ["Pass"]                       # teammates 5 m apart: a short pass
+    _, ev = possession_and_events(ctrl(0.5), ball, 40, p)
+    assert ev.empty                                              # 0.5 m apart: one player, two track ids
+
+
+def test_ball_flying_straight_past_a_player_is_not_a_touch():
+    from src.analytics.match_analytics import fly_through
+    f = np.arange(1, 61)
+    straight = pd.DataFrame({"frame": f, "x": 10.0 * f, "y": 300.0})
+    eps = [(1, 1, 15), (7, 30, 34), (2, 45, 60)]
+    assert fly_through(eps, straight, 6, 35, 4.0) == [(1, 1, 15), (2, 45, 60)]
+    # the same short episode stays when the ball turns there (a deflection) ...
+    turned = straight.assign(y=np.where(f > 32, 300.0 + 10.0 * (f - 32), 300.0))
+    assert (7, 30, 34) in fly_through(eps, turned, 6, 35, 4.0)
+    # ... or when the ball is slow (a touch under control)
+    slow = straight.assign(x=2.0 * f)
+    assert (7, 30, 34) in fly_through(eps, slow, 6, 35, 4.0)

@@ -16,7 +16,6 @@ the trajectory solver then picks a consistent path through all candidates.
 from __future__ import annotations
 
 import os
-from typing import Dict
 
 import cv2
 import numpy as np
@@ -36,7 +35,7 @@ def expected_positions(ball: pd.DataFrame, n_frames: int, w: int, h: int) -> np.
 
 
 def zoom_detect(frame_paths, centres: np.ndarray, model, crop: int = 640, imgsz: int = 960,
-                conf: float = 0.05, batch: int = 8, device=None) -> Dict[str, np.ndarray]:
+                conf: float = 0.05, batch: int = 8, device=None) -> dict[str, np.ndarray]:
     """Run `model` on a crop around centres[i] of every frame; returns ball boxes in frame coordinates."""
     frames, boxes, confs = [], [], []
     n = len(frame_paths)

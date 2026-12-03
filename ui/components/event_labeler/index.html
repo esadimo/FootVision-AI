@@ -1,0 +1,218 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#ffffff; --fg:#1f2328; --muted:#6b7280; --line:#d0d7de; --panel:#f6f8fa; --accent:#2a78d6;
+          --t1:#2a78d6; --t2:#eb6834; --none:#b4b2a9; }
+  body.dark { --bg:#0e1117; --fg:#e6edf3; --muted:#9aa4b2; --line:#30363d; --panel:#161b22; }
+  html, body { margin:0; padding:0; background:var(--bg); color:var(--fg);
+               font:14px/1.4 "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  #wrap { display:flex; flex-direction:column; gap:10px; outline:none; }
+  #wrap:focus-within .focus-hint { display:none; }
+  video { width:100%; max-height:62vh; background:#000; border-radius:6px; display:block; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .status { font-variant-numeric:tabular-nums; color:var(--muted); }
+  .status b { color:var(--fg); }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:2px 10px; border-radius:999px;
+          border:1px solid var(--line); background:var(--panel); }
+  .sw { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  button { font:inherit; padding:5px 12px; border-radius:6px; border:1px solid var(--line);
+           background:var(--panel); color:var(--fg); cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.t1 { border-left:4px solid var(--t1); } button.t2 { border-left:4px solid var(--t2); }
+  button.t0 { border-left:4px solid var(--none); }
+  kbd { font:12px ui-monospace, SFMono-Regular, Menlo, monospace; padding:0 5px; border:1px solid var(--line);
+        border-bottom-width:2px; border-radius:4px; background:var(--panel); }
+  canvas { width:100%; height:44px; border-radius:4px; cursor:pointer; display:block; }
+  .focus-hint { color:#b45309; font-size:13px; }
+  .help { color:var(--muted); font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:12px; }
+  tr.cur td { background:var(--panel); }
+  tbody tr { cursor:pointer; }
+  .del { padding:0 8px; }
+  #list { max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:6px; }
+  .dirty { color:#b45309; }
+</style>
+</head>
+<body>
+<div id="wrap" tabindex="0">
+  <video id="v" preload="auto" playsinline></video>
+  <canvas id="tl" height="44"></canvas>
+  <div class="row">
+    <span class="status">Frame <b id="fr">1</b> / <span id="nf">0</span> · <b id="ts">0.00</b> s · speed <b id="sp">1×</b></span>
+    <span class="pill">Now: <span class="sw" id="nowsw"></span><b id="now">nobody</b></span>
+    <span class="focus-hint">Click the video once so the keys work.</span>
+  </div>
+  <div class="row">
+    <button id="b1" class="t1">1 · <span id="n1">Team 1</span> has the ball</button>
+    <button id="b2" class="t2">2 · <span id="n2">Team 2</span> has the ball</button>
+    <button id="b0" class="t0">0 · Nobody / out of play</button>
+    <button id="bp">P · Completed pass</button>
+    <button id="bdel">Delete mark here</button>
+    <span style="flex:1"></span>
+    <span id="saved" class="status"></span>
+    <button id="bsave" class="primary">Save labels</button>
+  </div>
+  <div class="help">
+    <kbd>Space</kbd> play/pause · <kbd>←</kbd><kbd>→</kbd> one frame · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> one second · <kbd>Home</kbd><kbd>End</kbd> start/end ·
+    <kbd>[</kbd><kbd>]</kbd> slower/faster · <kbd>1</kbd> <kbd>2</kbd> team takes the ball · <kbd>0</kbd> loose / out ·
+    <kbd>P</kbd> pass (at the kick) · <kbd>Backspace</kbd> delete nearest mark · click the bar or a row to jump
+  </div>
+  <div id="list"><table><thead><tr><th>Time</th><th>Frame</th><th>Mark</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</div>
+<script>
+(function () {
+  const send = (type, extra) => window.parent.postMessage(Object.assign({isStreamlitMessage: true, type}, extra), "*");
+  const setHeight = () => send("streamlit:setFrameHeight",
+                                {height: Math.ceil(document.getElementById("wrap").getBoundingClientRect().height) + 6});
+  const v = document.getElementById("v"), tl = document.getElementById("tl"), wrap = document.getElementById("wrap");
+  const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+  let fps = 25, nFrames = 0, marks = [], names = {"1": "Team 1", "2": "Team 2"}, clip = null, dirty = false;
+  let colors = {"1": "#2a78d6", "2": "#eb6834", "": "#b4b2a9"};
+
+  const frameNow = () => Math.min(nFrames, Math.max(1, Math.floor(v.currentTime * fps + 1e-3) + 1));
+  const seek = f => { f = Math.min(Math.max(1, f), nFrames || 1); v.currentTime = (f - 1 + 0.5) / fps; };
+  const label = k => k === "P" ? "Pass" : k === "0" ? "Nobody / out" : names[k] + " has the ball";
+  const sorted = () => marks.slice().sort((a, b) => a.frame - b.frame || (a.key === "P") - (b.key === "P"));
+
+  function stateAt(f) {
+    let s = "";
+    for (const m of sorted()) { if (m.frame > f) break; if (m.key !== "P") s = m.key === "0" ? "" : m.key; }
+    return s;
+  }
+  function markDirty(d) {
+    dirty = d;
+    document.getElementById("saved").innerHTML = d ? '<span class="dirty">Unsaved changes</span>' : "Saved";
+  }
+  function add(key) {
+    const f = frameNow();
+    marks = marks.filter(m => !(m.frame === f && (m.key === "P") === (key === "P")));
+    marks.push({frame: f, key});
+    markDirty(true); render();
+  }
+  function delNearest() {
+    const f = frameNow();
+    let best = -1, bd = 13;
+    marks.forEach((m, i) => { const d = Math.abs(m.frame - f); if (d < bd) { bd = d; best = i; } });
+    if (best >= 0) { marks.splice(best, 1); markDirty(true); render(); }
+  }
+
+  function drawTimeline() {
+    const W = tl.clientWidth, H = 44, dpr = window.devicePixelRatio || 1;
+    tl.width = W * dpr; tl.height = H * dpr;
+    const c = tl.getContext("2d"); c.scale(dpr, dpr);
+    c.clearRect(0, 0, W, H);
+    if (!nFrames) return;
+    const x = f => (f - 1) / Math.max(1, nFrames - 1) * W;
+    // possession strip
+    let s = "", from = 1;
+    const seg = (a, b, st) => { c.fillStyle = st ? colors[st] : getComputedStyle(document.body).getPropertyValue("--panel");
+                                c.fillRect(x(a), 8, Math.max(1, x(b) - x(a)), 20); };
+    for (const m of sorted()) {
+      if (m.key === "P") continue;
+      seg(from, m.frame, s); s = m.key === "0" ? "" : m.key; from = m.frame;
+    }
+    seg(from, nFrames, s);
+    // pass ticks
+    c.fillStyle = getComputedStyle(document.body).getPropertyValue("--fg");
+    for (const m of marks) if (m.key === "P") { c.beginPath(); c.moveTo(x(m.frame), 30); c.lineTo(x(m.frame) - 4, 40);
+      c.lineTo(x(m.frame) + 4, 40); c.closePath(); c.fill(); }
+    // playhead
+    c.fillStyle = "#d92d20"; c.fillRect(x(frameNow()) - 1, 0, 2, H);
+  }
+
+  function renderList() {
+    const tb = document.getElementById("rows"), f = frameNow();
+    const rows = sorted();
+    let cur = -1; rows.forEach((m, i) => { if (m.frame <= f) cur = i; });
+    tb.innerHTML = rows.map((m, i) =>
+      `<tr data-f="${m.frame}" class="${i === cur ? "cur" : ""}"><td>${((m.frame - 1) / fps).toFixed(2)} s</td><td>${m.frame}</td>` +
+      `<td><span class="sw" style="background:${m.key === "P" ? "transparent" : colors[m.key === "0" ? "" : m.key]}"></span> ${label(m.key)}</td>` +
+      `<td><button class="del" data-del="${m.frame}|${m.key}" title="Delete">✕</button></td></tr>`).join("") ||
+      '<tr><td colspan="4" class="help">No marks yet. Play the clip and press 1 or 2 when a team has the ball.</td></tr>';
+  }
+  function renderStatus() {
+    const f = frameNow(), st = stateAt(f);
+    document.getElementById("fr").textContent = f;
+    document.getElementById("nf").textContent = nFrames;
+    document.getElementById("ts").textContent = ((f - 1) / fps).toFixed(2);
+    document.getElementById("sp").textContent = v.playbackRate + "×";
+    document.getElementById("now").textContent = st ? names[st] : "nobody";
+    document.getElementById("nowsw").style.background = colors[st];
+  }
+  function render() { renderStatus(); drawTimeline(); renderList(); setHeight(); }
+
+  let lastF = -1;
+  (function loop() { const f = frameNow(); if (f !== lastF) { lastF = f; renderStatus(); drawTimeline(); } requestAnimationFrame(loop); })();
+  v.addEventListener("seeked", renderList);
+  v.addEventListener("pause", renderList);
+  v.addEventListener("loadedmetadata", () => { if (!nFrames) nFrames = Math.round(v.duration * fps); render(); });
+  v.addEventListener("click", () => { wrap.focus(); v.paused ? v.play() : v.pause(); });
+
+  tl.addEventListener("click", e => { const r = tl.getBoundingClientRect();
+    seek(Math.round((e.clientX - r.left) / r.width * (nFrames - 1)) + 1); wrap.focus(); });
+  document.getElementById("rows").addEventListener("click", e => {
+    const d = e.target.closest("[data-del]");
+    if (d) { const [f, k] = d.dataset.del.split("|"); marks = marks.filter(m => !(m.frame === +f && m.key === k));
+             markDirty(true); render(); return; }
+    const tr = e.target.closest("tr[data-f]"); if (tr) { v.pause(); seek(+tr.dataset.f); }
+    wrap.focus();
+  });
+  for (const [id, k] of [["b1", "1"], ["b2", "2"], ["b0", "0"], ["bp", "P"]])
+    document.getElementById(id).addEventListener("click", () => { add(k); wrap.focus(); });
+  document.getElementById("bdel").addEventListener("click", () => { delNearest(); wrap.focus(); });
+  const save = () => { send("streamlit:setComponentValue", {value: {clip, marks: sorted(), nonce: Date.now()}, dataType: "json"});
+                       markDirty(false); };
+  document.getElementById("bsave").addEventListener("click", save);
+
+  wrap.addEventListener("keydown", e => {
+    const k = e.key;
+    if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === "s") { e.preventDefault(); save(); return; }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (k === " ") { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+    else if (k === "ArrowRight" || k === "ArrowLeft") {
+      e.preventDefault(); v.pause(); seek(frameNow() + (k === "ArrowRight" ? 1 : -1) * (e.shiftKey ? fps : 1));
+    }
+    else if (k === "Home" || k === "End") { e.preventDefault(); v.pause(); seek(k === "Home" ? 1 : nFrames); }
+    else if (k === "1" || k === "2" || k === "0") add(k);
+    else if (k === "p" || k === "P") add("P");
+    else if (k === "Backspace" || k === "Delete") { e.preventDefault(); delNearest(); }
+    else if (k === "[" || k === "]") {
+      const i = SPEEDS.indexOf(v.playbackRate);
+      v.playbackRate = SPEEDS[Math.min(SPEEDS.length - 1, Math.max(0, (i < 0 ? 3 : i) + (k === "]" ? 1 : -1)))];
+      renderStatus();
+    }
+  });
+  window.addEventListener("resize", () => { drawTimeline(); setHeight(); });
+  window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+  window.addEventListener("message", e => {
+    const d = e.data;
+    if (!d || d.type !== "streamlit:render") return;
+    const a = d.args || {};
+    if (d.theme) document.body.classList.toggle("dark", d.theme.base === "dark");
+    if (a.clip !== clip) {            // new clip: load video and marks; otherwise keep local edits
+      clip = a.clip; fps = a.fps || 25; nFrames = a.n_frames || 0;
+      marks = (a.marks || []).map(m => ({frame: +m.frame, key: String(m.key)}));
+      names = Object.assign(names, a.team_names || {});
+      colors = Object.assign(colors, a.team_colors || {});
+      document.getElementById("n1").textContent = names["1"];
+      document.getElementById("n2").textContent = names["2"];
+      document.getElementById("b1").style.borderLeftColor = colors["1"];
+      document.getElementById("b2").style.borderLeftColor = colors["2"];
+      v.src = a.video_url; v.load();
+      markDirty(false);
+      document.getElementById("saved").textContent = a.marks && a.marks.length ? "Loaded saved labels" : "";
+    }
+    render();
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  setHeight();
+})();
+</script>
+</body>
+</html>

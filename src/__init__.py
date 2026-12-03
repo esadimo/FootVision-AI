@@ -1,9 +1,6 @@
 """
-FootVision AI — Source Package
+FootVision AI — football match analysis from broadcast video.
 
-Top-level package for all FootVision AI modules.
-Import individual subpackages as needed:
-
-    from src.video import reader
-    from src.detection import player_detector
+Subpackages: data (SoccerNet loaders), pipeline (end-to-end run), tracking, teams, calibration,
+analytics, evaluation and visualization.  Entry point: src.pipeline.run.run_sequence.
 """

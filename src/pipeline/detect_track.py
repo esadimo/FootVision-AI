@@ -12,8 +12,8 @@ Cache format (npz, one per sequence & model):
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from types import SimpleNamespace
-from typing import Dict, Iterable, Optional
 
 import cv2
 import numpy as np
@@ -32,8 +32,8 @@ def cache_path(cache_dir: str, seq: Sequence, tag: str) -> str:
 
 
 def detect_sequence(seq: Sequence, model, imgsz: int = 1280, conf: float = 0.05,
-                    iou: float = 0.6, class_map: Optional[Dict[int, int]] = None,
-                    batch: int = 8, augment: bool = False, half: bool = False, device=None) -> Dict[str, np.ndarray]:
+                    iou: float = 0.6, class_map: dict[int, int] | None = None,
+                    batch: int = 8, augment: bool = False, half: bool = False, device=None) -> dict[str, np.ndarray]:
     """
     Run `model` (ultralytics YOLO) on every frame.  `class_map` remaps model class ids
     to our ids (e.g. COCO {0: 0, 32: 3}); classes not in the map are dropped.
@@ -64,7 +64,7 @@ def detect_sequence(seq: Sequence, model, imgsz: int = 1280, conf: float = 0.05,
             "conf": np.concatenate(confs), "cls": np.concatenate(clss).astype(np.int32)}
 
 
-def load_or_detect(seq: Sequence, model_path: str, cache_dir: str, tag: str, **kw) -> Dict[str, np.ndarray]:
+def load_or_detect(seq: Sequence, model_path: str, cache_dir: str, tag: str, **kw) -> dict[str, np.ndarray]:
     p = cache_path(cache_dir, seq, tag)
     if os.path.exists(p):
         z = np.load(p)
@@ -77,7 +77,7 @@ def load_or_detect(seq: Sequence, model_path: str, cache_dir: str, tag: str, **k
     return d
 
 
-def dets_to_frame(d: Dict[str, np.ndarray]) -> pd.DataFrame:
+def dets_to_frame(d: dict[str, np.ndarray]) -> pd.DataFrame:
     df = pd.DataFrame(d["xyxy"], columns=["x1", "y1", "x2", "y2"])
     df["frame"] = d["frame"]; df["conf"] = d["conf"]; df["cls"] = d["cls"]
     return df
@@ -109,7 +109,7 @@ class _Boxes:
         return _Boxes(self.xyxy[idx], self.conf[idx], self.cls[idx])
 
 
-def make_tracker(cfg: Dict):
+def make_tracker(cfg: dict):
     """
     Build an Ultralytics tracker from a plain dict.  With with_reid=True and model=<path to a
     src.tracking.reid checkpoint>, BoT-SORT uses our player re-ID embeddings for association.
@@ -132,8 +132,8 @@ def make_tracker(cfg: Dict):
     return tracker
 
 
-def track_cached(seq: Sequence, dets: Dict[str, np.ndarray], cfg: Dict,
-                 classes: Iterable[int] = PERSON_CLASSES, need_frames: Optional[bool] = None,
+def track_cached(seq: Sequence, dets: dict[str, np.ndarray], cfg: dict,
+                 classes: Iterable[int] = PERSON_CLASSES, need_frames: bool | None = None,
                  class_agnostic: bool = True) -> pd.DataFrame:
     """
     Run a tracker (Ultralytics implementation) over cached detections.

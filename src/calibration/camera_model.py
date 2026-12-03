@@ -21,15 +21,13 @@ World frame: X along the pitch (0..105), Y across (0..68), Z up.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Tuple
+from functools import lru_cache
 
 import cv2
 import numpy as np
 from scipy.optimize import least_squares
 
-from functools import lru_cache
-
-from src.calibration.line_tracker import TEMPLATE, _bilinear, _project, template_points
+from src.calibration.line_tracker import TEMPLATE, _bilinear, template_points
 
 
 @lru_cache(maxsize=64)
@@ -72,7 +70,7 @@ class CameraParams:
         Hm = np.linalg.inv(self.G())
         return Hm / Hm[2, 2]
 
-    def copy(self) -> "CameraParams":
+    def copy(self) -> CameraParams:
         return CameraParams(np.array(self.rvec, float), float(self.f), np.array(self.C, float), self.cx, self.cy,
                             self.L, self.W)
 
@@ -140,7 +138,7 @@ def fit_to_homography(H: np.ndarray, cam: CameraParams, size=(1920, 1080)) -> Ca
 
 # ── line-alignment objective ──────────────────────────────────────────────────
 
-def visible_template(G: np.ndarray, shape, margin: int = 5, template: Optional[np.ndarray] = None) -> np.ndarray:
+def visible_template(G: np.ndarray, shape, margin: int = 5, template: np.ndarray | None = None) -> np.ndarray:
     T = TEMPLATE if template is None else template
     h, w = shape[:2]
     q = np.c_[T, np.ones(len(T))] @ G.T
@@ -203,8 +201,8 @@ def _residuals(pts, dfield, G, max_dist):
 
 
 def refine_camera(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, max_dist: float = 15.0,
-                  prior: Optional[CameraParams] = None, prior_w: float = 0.5,
-                  min_pts: int = 30) -> Tuple[CameraParams, Dict]:
+                  prior: CameraParams | None = None, prior_w: float = 0.5,
+                  min_pts: int = 30) -> tuple[CameraParams, dict]:
     """Optimise (ω, f) of one frame so template lines land on detected line pixels."""
     if not (np.isfinite(cam.f) and F_MIN <= cam.f <= F_MAX and np.all(np.isfinite(cam.rvec))):
         return cam, {"status": "invalid", "n_obs": 0}
@@ -217,8 +215,6 @@ def refine_camera(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, max_
     pts = pts[_bilinear(valid.astype(np.float32), xy0) > 0.5]
     if len(pts) < min_pts:
         return cam, {"status": "few_obs", "n_obs": len(pts)}
-    ref = prior if prior is not None else cam
-    x_ref = np.r_[ref.rvec, np.log(ref.f)]
     # finite-difference steps ≈ 0.5 px of image motion at this zoom
     h = np.r_[np.full(3, 0.5 / cam.f), 0.5 / 1000.0]
 
@@ -251,8 +247,8 @@ def plausible_centre(C) -> bool:
     return bool(np.all(C >= C_BOUNDS[:, 0]) and np.all(C <= C_BOUNDS[:, 1]))
 
 
-def refine_position(cams: List[CameraParams], dfields: List[np.ndarray], valids: List[np.ndarray],
-                    max_dist: float = 12.0, fit_dims: bool = True) -> Tuple[np.ndarray, List[CameraParams]]:
+def refine_position(cams: list[CameraParams], dfields: list[np.ndarray], valids: list[np.ndarray],
+                    max_dist: float = 12.0, fit_dims: bool = True) -> tuple[np.ndarray, list[CameraParams]]:
     """
     Jointly optimise the sequence-level unknowns — camera centre C and pitch
     dimensions (L, W) — together with per-frame (ω, f) over several frames.
@@ -329,12 +325,12 @@ class PTZTracker:
         self.cam = cam.copy()
         self.prev_gray = None
 
-    def step(self, frame: np.ndarray, boxes: Optional[np.ndarray] = None,
-             cues: Optional[Tuple[np.ndarray, np.ndarray]] = None) -> Tuple[CameraParams, Dict]:
+    def step(self, frame: np.ndarray, boxes: np.ndarray | None = None,
+             cues: tuple[np.ndarray, np.ndarray] | None = None) -> tuple[CameraParams, dict]:
         from src.calibration.line_tracker import camera_motion, distance_field, grass_mask, line_mask
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
-        info: Dict = {}
+        info: dict = {}
         if self.prev_gray is not None:
             m = np.full((h, w), 255, np.uint8)
             if boxes is not None:
@@ -374,7 +370,7 @@ class PTZTracker:
         return self.cam.copy(), info
 
 
-def track_sequence(frame_paths: List[str], cam0: CameraParams, boxes_by_frame: Dict[int, np.ndarray],
+def track_sequence(frame_paths: list[str], cam0: CameraParams, boxes_by_frame: dict[int, np.ndarray],
                    n_iters: int = 2, sample_every: int = 15, verbose: bool = True):
     """
     Full calibration of a sequence with alternating optimisation of the camera centre.
@@ -416,7 +412,7 @@ def track_sequence(frame_paths: List[str], cam0: CameraParams, boxes_by_frame: D
 
 # ── global camera-position search + full sequence calibration ─────────────────
 
-def _cues_for(frame: np.ndarray, boxes: Optional[np.ndarray]):
+def _cues_for(frame: np.ndarray, boxes: np.ndarray | None):
     from src.calibration.line_tracker import distance_field, grass_mask, line_mask
     g = grass_mask(frame)
     v = g.copy()
@@ -426,7 +422,7 @@ def _cues_for(frame: np.ndarray, boxes: Optional[np.ndarray]):
     return distance_field(line_mask(frame, boxes, grass=g)), v
 
 
-def line_in3(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, min_pts: int = 30) -> Tuple[float, int]:
+def line_in3(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, min_pts: int = 30) -> tuple[float, int]:
     """Fraction of visible+observable template points within 3 px of a detected line."""
     G = cam.G()
     T = visible_template(G, dfield.shape, template=get_template(cam.L, cam.W))
@@ -447,8 +443,8 @@ def _fit_frame(H: np.ndarray, C: np.ndarray, cue, L=105.0, W=68.0) -> CameraPara
     return c
 
 
-def search_camera_position(H_frames: List[np.ndarray], cues_list: List, verbose: bool = True,
-                           boxes_list: Optional[List] = None,
+def search_camera_position(H_frames: list[np.ndarray], cues_list: list, verbose: bool = True,
+                           boxes_list: list | None = None,
                            x_range=(36.0, 69.0), y_range=(72.0, 126.0), z_range=(-30.0, -4.0)) -> np.ndarray:
     """
     Multi-start search for the shared camera centre.  For each candidate C, every
@@ -484,7 +480,7 @@ def search_camera_position(H_frames: List[np.ndarray], cues_list: List, verbose:
     return np.array(best, float)
 
 
-def calibrate_sequence(frame_paths: List[str], H_init: Optional[np.ndarray], boxes_by_frame: Dict[int, np.ndarray],
+def calibrate_sequence(frame_paths: list[str], H_init: np.ndarray | None, boxes_by_frame: dict[int, np.ndarray],
                        n_anchors: int = 25, fit_dims: bool = False, verbose: bool = True, n_auto: int = 10,
                        reinit_anchors: bool = True, repair: bool = True):
     """
@@ -590,7 +586,9 @@ def calibrate_sequence(frame_paths: List[str], H_init: Optional[np.ndarray], box
         else:
             final_cams.append(cf); infos.append({**inf_f, "pass": "fwd"})
     if verbose:
-        print(f"  [calib] {len(anchors)} anchors; final mean in3 {np.nanmean([x.get('in3', np.nan) for x in infos]):.3f} quality {np.mean([x.get('quality', 0.0) for x in infos]):.3f}")
+        in3 = np.nanmean([x.get("in3", np.nan) for x in infos])
+        quality = np.mean([x.get("quality", 0.0) for x in infos])
+        print(f"  [calib] {len(anchors)} anchors; final mean in3 {in3:.3f} quality {quality:.3f}")
     if repair:
         final_cams, infos = repair_calibration(frame_paths, final_cams, infos, boxes_by_frame, cues, C, verbose=verbose)
     return final_cams, infos
@@ -615,12 +613,12 @@ def camera_disagreement_m(a: CameraParams, b: CameraParams) -> float:
     return float(np.median(d[np.isfinite(d)])) if np.isfinite(d).any() else float("inf")
 
 
-def repair_calibration(frame_paths: List[str], cams: List[CameraParams], infos: List[Dict],
-                       boxes_by_frame: Dict[int, np.ndarray], cues: List, C: np.ndarray,
+def repair_calibration(frame_paths: list[str], cams: list[CameraParams], infos: list[dict],
+                       boxes_by_frame: dict[int, np.ndarray], cues: list, C: np.ndarray,
                        hs_bad: float = 0.5, probe_every: int = 10, margin: int = 25,
                        min_hs_gain: float = 0.1, min_line_keep: float = 0.7, max_join_m: float = 2.0,
                        c_search: bool = True, good_hs: float = 0.6, bridge: int = 25, min_len: int = 10,
-                       max_probes: int = 12, c_search_len: int = 25, verbose: bool = True) -> Tuple[List[CameraParams], List[Dict]]:
+                       max_probes: int = 12, c_search_len: int = 25, verbose: bool = True) -> tuple[list[CameraParams], list[dict]]:
     """
     Self-check and repair, no ground truth needed.
 
@@ -777,7 +775,7 @@ def line_coverage(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, s4: 
     return float((m.astype(bool) & lm).sum()) / max(int(lm.sum()), 1)
 
 
-def person_height_score(cam: CameraParams, boxes: Optional[np.ndarray], person_h: float = 1.8,
+def person_height_score(cam: CameraParams, boxes: np.ndarray | None, person_h: float = 1.8,
                         sigma: float = 0.15, min_boxes: int = 3, margin_m: float = 4.0) -> float:
     """
     Fraction of person boxes whose height matches a `person_h` tall person standing at the
@@ -820,7 +818,7 @@ def person_height_score(cam: CameraParams, boxes: Optional[np.ndarray], person_h
 
 
 def fit_quality(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray,
-                boxes: Optional[np.ndarray] = None) -> float:
+                boxes: np.ndarray | None = None) -> float:
     """
     Calibration fit score = precision (template points on detected lines, `line_in3`)
     × coverage (detected line pixels explained by the template, `line_coverage`)
@@ -841,7 +839,7 @@ def fit_quality(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray,
 
 def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=(1920, 1080), top_k: int = 8,
                      verbose: bool = False, n_keep: int = 60, n_rerank: int = 600,
-                     boxes: Optional[np.ndarray] = None) -> Tuple[CameraParams, float]:
+                     boxes: np.ndarray | None = None) -> tuple[CameraParams, float]:
     """
     Calibrate a single frame from scratch: exhaustive search over pan / tilt / zoom with a
     coarse template, then local line refinement of the best candidates.
@@ -850,7 +848,6 @@ def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=(1920, 1080), top_k
     w, h = size
     cx, cy = w / 2, h / 2
     T = template_points(2.0)                                 # coarse template (~360 pts)
-    Th = np.c_[T, np.ones(len(T))]
     C = np.asarray(C_guess, float)
     dsm = np.minimum(df, 30.0)
     vf = valid > 0
@@ -929,7 +926,7 @@ def auto_init_camera(cue, C_guess=(52.5, 100.0, -14.0), size=(1920, 1080), top_k
     return best, best_s
 
 
-def pitch_error_m(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, max_px: int = 4000) -> Dict[str, float]:
+def pitch_error_m(cam: CameraParams, dfield: np.ndarray, valid: np.ndarray, max_px: int = 4000) -> dict[str, float]:
     """
     Calibration error in metres: detected line pixels are back-projected onto the pitch
     and compared with the nearest painted line of the template.  Reports the median and

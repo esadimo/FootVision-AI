@@ -15,7 +15,6 @@ GeM-pooled at stride 16 and 32, projected to a 256-d L2-normalised embedding.
 from __future__ import annotations
 
 import os
-from typing import Dict, Optional
 
 import cv2
 import numpy as np
@@ -95,7 +94,7 @@ def default_device() -> str:
     return "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def load_reid(path: str = _DEFAULT_WEIGHTS, device: Optional[str] = None) -> Optional[ReIDNet]:
+def load_reid(path: str = _DEFAULT_WEIGHTS, device: str | None = None) -> ReIDNet | None:
     if not os.path.exists(path):
         return None
     device = device or default_device()
@@ -142,7 +141,7 @@ def track_embeddings(model: ReIDNet, read, tracks: pd.DataFrame, every: int = 3,
     return pd.DataFrame(rows, columns=["frame", "track_id", "emb"])
 
 
-def mean_embeddings(emb: pd.DataFrame) -> Dict[int, np.ndarray]:
+def mean_embeddings(emb: pd.DataFrame) -> dict[int, np.ndarray]:
     out = {}
     for tid, s in emb.groupby("track_id").emb:
         v = np.mean(np.stack(s.values), 0)

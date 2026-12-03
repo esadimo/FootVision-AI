@@ -28,7 +28,7 @@ colour features.
 
 from __future__ import annotations
 
-from typing import Callable, Dict, Optional
+from collections.abc import Callable
 
 import cv2
 import numpy as np
@@ -37,7 +37,7 @@ import pandas as pd
 H_BINS, S_BINS, V_BINS = 18, 6, 6
 
 
-def jersey_crop(frame: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> Optional[np.ndarray]:
+def jersey_crop(frame: np.ndarray, x1: float, y1: float, x2: float, y2: float) -> np.ndarray | None:
     h_img, w_img = frame.shape[:2]
     x1, y1, x2, y2 = int(max(0, x1)), int(max(0, y1)), int(min(w_img, x2)), int(min(h_img, y2))
     w, h = x2 - x1, y2 - y1
@@ -47,7 +47,7 @@ def jersey_crop(frame: np.ndarray, x1: float, y1: float, x2: float, y2: float) -
     return c if c.size else None
 
 
-def colour_feature(crop: np.ndarray) -> Optional[np.ndarray]:
+def colour_feature(crop: np.ndarray) -> np.ndarray | None:
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(np.float32)
     h, s, v = hsv[:, 0], hsv[:, 1], hsv[:, 2]
     grass = (h >= 32) & (h <= 85) & (s >= 60) & (v >= 40)   # pitch green
@@ -63,7 +63,7 @@ def colour_feature(crop: np.ndarray) -> Optional[np.ndarray]:
 
 
 def extract_features(frames_iter, rows: pd.DataFrame, max_per_track: int = 60,
-                     embedder: Optional[Callable] = None) -> pd.DataFrame:
+                     embedder: Callable | None = None) -> pd.DataFrame:
     """
     frames_iter : callable(frame_number) -> BGR image
     rows        : DataFrame with frame, track_id, x1..y2 (people to describe)
@@ -119,13 +119,16 @@ def _kmeans2(X: np.ndarray, w: np.ndarray, n_init: int = 10, seed: int = 0, k: i
     return best[1], best[2]
 
 
-def assign_teams(feat_rows: pd.DataFrame, player_tracks: Optional[set] = None,
-                 min_samples: int = 3, merge_dist: float = 0.2, return_model: bool = False):
+def assign_teams(feat_rows: pd.DataFrame, player_tracks: set | None = None,
+                 min_samples: int = 3, merge_dist: float = 0.2, return_model: bool = False,
+                 merge_back: float = 1.0):
     """
     Cluster tracks into two teams.  Returns {track_id: {'team': 'A'|'B', 'margin': float}}
     (and, with return_model, also {'A': centroid, 'B': centroid, 'spread': float}).
     `player_tracks` restricts which tracks define the clusters (outfield players);
     every track in feat_rows is then assigned to the nearest team centroid.
+    merge_back: an extra kit cluster joins a team only if it is closer to that team than
+    merge_back × the distance between the two teams (else it stays out: officials, staff).
     """
     agg = feat_rows.groupby("track_id").agg(n=("feat", "size"), feat=("feat", lambda s: np.mean(np.stack(s.values), 0)))
     fit = agg[agg.n >= min_samples]
@@ -164,8 +167,12 @@ def assign_teams(feat_rows: pd.DataFrame, player_tracks: Optional[set] = None,
     cmean = lambda g: np.average(X[np.isin(lab, g)], axis=0, weights=wts[np.isin(lab, g)])
     cent = np.stack([cmean(g) for g in team_groups])
     # remaining clusters: a split-off part of a team (closer to it than the two teams are to
-    # each other) is merged back; a genuinely different kit (officials, staff) stays out
+    # each other) is merged back; a genuinely different kit (officials, staff) stays out.
+    # Centroids and spread always use the loose rule (dd < sep) so kit distances keep their scale;
+    # merge_back < 1 only marks the farther extra clusters as team-less (e.g. a black referee kit
+    # that sits nearer the dark team than the two teams are to each other).
     sep = float(np.linalg.norm(cent[0] - cent[1]))
+    held_out = set()
     for gi in order[2:]:
         g = groups[gi]
         if not np.isin(lab, g).any():
@@ -173,13 +180,15 @@ def assign_teams(feat_rows: pd.DataFrame, player_tracks: Optional[set] = None,
         dd = np.linalg.norm(cent - cmean(g), axis=1)
         if dd.min() < sep:
             team_groups[int(dd.argmin())] = team_groups[int(dd.argmin())] + g
+            if dd.min() >= merge_back * sep:
+                held_out.update(g)
     cent = np.stack([cmean(g) for g in team_groups])
     member = {tid: (0 if lab[i] in team_groups[0] else 1 if lab[i] in team_groups[1] else -1)
               for i, tid in enumerate(fit.index)}
     # outliers = fitted tracks in a non-team cluster; tracks too short to fit use nearest centroid
     # unless clearly far from both
     spread = np.median([np.linalg.norm(X[i] - cent[member[t]]) for i, t in enumerate(fit.index) if member[t] >= 0])
-    outliers = {t for t, m in member.items() if m < 0}
+    outliers = {t for t, m in member.items() if m < 0} | {t for i, t in enumerate(fit.index) if lab[i] in held_out}
     # canonical naming: team A = the cluster whose centroid is brighter (stable across runs)
     vb = slice(H_BINS * S_BINS, H_BINS * S_BINS + V_BINS)
     bright = [float((cent[k][vb] ** 2 * np.arange(V_BINS)).sum()) for k in range(2)]
@@ -190,6 +199,8 @@ def assign_teams(feat_rows: pd.DataFrame, player_tracks: Optional[set] = None,
         k = int(d.argmin())
         far = tid not in member and float(np.sqrt(d.min())) > 3 * spread
         out[int(tid)] = {"team": "" if (tid in outliers or far) else ("A" if k == a_idx else "B"),
+                         "nearest": "A" if k == a_idx else "B",
+                         "held_out": tid in outliers and member.get(tid, -1) >= 0,
                          "margin": float(abs(d[0] - d[1]) / max(d.sum(), 1e-9))}
     if return_model:
         return out, {"A": cent[a_idx], "B": cent[1 - a_idx], "spread": float(spread)}

@@ -1,0 +1,23 @@
+{
+ "clip": "SNMOT-065",
+ "fps": 25.0,
+ "n_frames": 750,
+ "marks": [
+  {
+   "frame": 153,
+   "key": "1"
+  },
+  {
+   "frame": 153,
+   "key": "P"
+  },
+  {
+   "frame": 239,
+   "key": "P"
+  },
+  {
+   "frame": 289,
+   "key": "0"
+  }
+ ]
+}

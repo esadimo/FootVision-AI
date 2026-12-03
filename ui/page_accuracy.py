@@ -15,7 +15,7 @@ st.caption("How close the pipeline gets to the hand-labelled ground truth of Soc
 
 files = discover_evaluations()
 # single-clip scores written by the Analyse page (<folder>/<clip>/evaluation.csv), grouped per folder
-for folder in {os.path.dirname(os.path.dirname(p)) for p in glob.glob(os.path.join(ROOT, "outputs*", "*", "evaluation.csv"))}:
+for folder in {os.path.dirname(os.path.dirname(p)) for p in glob.glob(os.path.join(ROOT, "results", "*", "*", "evaluation.csv"))}:
     if os.path.join(folder, "evaluation.csv") not in files:
         files.append(os.path.join(folder, "*", "evaluation.csv"))
 if not files:
@@ -35,8 +35,7 @@ def name(f):
     return rel(os.path.dirname(f).replace(os.sep + "*", "")) + (" (single clips)" if "*" in f else "")
 
 
-default_a = next((i for i, f in enumerate(files) if "outputs_test_v6" in f),
-                 next((i for i, f in enumerate(files) if "outputs_test_v5" in f), 0))
+default_a = next((i for i, f in enumerate(files) if os.path.join("results", "test_v9") in f), 0)
 c1, c2 = st.columns(2)
 fa = c1.selectbox("Results", files, index=default_a, format_func=name)
 fb = c2.selectbox("Compare with (optional)", [None] + files, format_func=lambda f: "—" if f is None else name(f))
@@ -100,4 +99,6 @@ with st.expander("What the numbers mean"):
 - **Possession % error**: difference between predicted and true possession share, in percentage points.
 - **Pass / turnover detection (F1)**: 0–1, matching events within ±10 frames.
 - **Distance covered error**: median relative error of distance run per player.
+- **… vs your labels**: scored against the possession and passes you marked on **Label events** (only clips
+  you labelled; averages skip the others). These are the only event scores against human judgement.
 """)

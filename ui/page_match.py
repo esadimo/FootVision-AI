@@ -1,8 +1,8 @@
 """Match: everything the pipeline produced for one clip — video, possession, pitch view, events, player stats."""
 
+import glob
 import os
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -17,7 +17,7 @@ if not runs:
     st.info("No analysed clips yet. Run one on the **Analyse a clip** page.")
     st.stop()
 
-import glob
+
 with_video = [i for i, r in enumerate(runs) if glob.glob(os.path.join(r, "*_phase14_ultimate.mp4"))]
 c1, c2 = st.columns(2)
 run = c1.selectbox("Results folder", runs, index=with_video[0] if with_video else 0, format_func=rel,

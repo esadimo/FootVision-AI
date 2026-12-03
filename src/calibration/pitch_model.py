@@ -6,7 +6,6 @@ Pitch dimensions: 105m × 68m (standard international dimensions).
 import cv2
 import numpy as np
 
-
 # ─── Standard FIFA Pitch Dimensions (meters) ──────────────────────────────────
 PITCH_LENGTH   = 105.0   # x-axis: left goal line → right goal line
 PITCH_WIDTH    =  68.0   # y-axis: top touchline → bottom touchline
@@ -182,7 +181,7 @@ def draw_pitch(canvas_width: int = 800,
     goal_y_bottom = goal_y_top + GOAL_WIDTH
     left_goal_depth = -2.44 / PITCH_LENGTH * canvas_width
     right_goal_depth = canvas_width + 2.44 / PITCH_LENGTH * canvas_width
-    
+
     cv2.rectangle(canvas, m2p(0, goal_y_top),
                   (max(0, int(left_goal_depth + canvas_width * 0.02)), m2p(0, goal_y_bottom)[1]),
                   line_color, line_thickness)

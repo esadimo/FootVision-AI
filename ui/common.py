@@ -16,11 +16,14 @@ import shlex
 import subprocess
 import sys
 import time
-from typing import Dict, List, Optional
 
 import pandas as pd
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from src.data.soccernet import Sequence  # noqa: E402
+
 PY = sys.executable
 JOBS_DIR = os.path.join(ROOT, "runs", "ui_jobs")
 CLIP_ROOTS = ["data/SoccerNet/tracking/train", "data/SoccerNet/tracking/test", "data/raw"]
@@ -33,7 +36,7 @@ def rel(p: str) -> str:
 
 # ── clips (inputs) ────────────────────────────────────────────────────────────
 
-def discover_clips() -> Dict[str, str]:
+def discover_clips() -> dict[str, str]:
     """Clip name → directory, for every folder with an img1/ frame directory."""
     out = {}
     for r in CLIP_ROOTS:
@@ -56,7 +59,7 @@ def clip_label(name: str, path: str) -> str:
     return f"{name} ({split}{gt})"
 
 
-def import_video(video_path: str, name: str, max_seconds: Optional[float] = None) -> str:
+def import_video(video_path: str, name: str, max_seconds: float | None = None) -> str:
     """Extract a video's frames into data/raw/<name>/img1 + seqinfo.ini so the pipeline can read it."""
     import cv2
     out = os.path.join(ROOT, "data", "raw", name)
@@ -79,35 +82,36 @@ def import_video(video_path: str, name: str, max_seconds: Optional[float] = None
     return out
 
 
-# ── runs (outputs) ────────────────────────────────────────────────────────────
+# ── runs (results/<run>/<clip>/) ────────────────────────────────────────────────────────────
 
-def discover_runs() -> List[str]:
+def discover_runs() -> list[str]:
     """Output folders that contain at least one analysed clip (<run>/<clip>/summary.json)."""
-    cands = [d for d in glob.glob(os.path.join(ROOT, "outputs*")) if os.path.isdir(d)]
+    cands = [d for d in glob.glob(os.path.join(ROOT, "results", "*")) if os.path.isdir(d)]
+    cands += [os.path.join(ROOT, "outputs")]
     cands += [d for d in glob.glob(os.path.join(ROOT, "runs", "tune", "*")) if os.path.isdir(d)]
     runs = [d for d in cands if glob.glob(os.path.join(d, "SNMOT-*", "summary.json")) or
             glob.glob(os.path.join(d, "*", "summary.json"))]
     return sorted(runs, key=lambda d: -os.path.getmtime(d))
 
 
-def run_clips(run: str) -> List[str]:
+def run_clips(run: str) -> list[str]:
     return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(run, "*", "summary.json")))
 
 
-def discover_evaluations() -> List[str]:
-    files = glob.glob(os.path.join(ROOT, "outputs*", "evaluation.csv"))
+def discover_evaluations() -> list[str]:
+    files = glob.glob(os.path.join(ROOT, "results", "*", "evaluation.csv"))
     files += glob.glob(os.path.join(ROOT, "runs", "tune", "*", "evaluation.csv"))
     return sorted(files, key=lambda f: -os.path.getmtime(f))
 
 
-def load_csv(path: str) -> Optional[pd.DataFrame]:
+def load_csv(path: str) -> pd.DataFrame | None:
     try:
         return pd.read_csv(path) if os.path.exists(path) else None
     except (pd.errors.EmptyDataError, pd.errors.ParserError):
         return None
 
 
-def load_json(path: str) -> Optional[dict]:
+def load_json(path: str) -> dict | None:
     try:
         return json.load(open(path)) if os.path.exists(path) else None
     except (OSError, json.JSONDecodeError):
@@ -116,7 +120,7 @@ def load_json(path: str) -> Optional[dict]:
 
 # ── background jobs ───────────────────────────────────────────────────────────
 
-def start_job(title: str, commands: List[List[str]], meta: Optional[dict] = None) -> str:
+def start_job(title: str, commands: list[list[str]], meta: dict | None = None) -> str:
     """Run `commands` one after another in a detached shell; stops at the first failure."""
     os.makedirs(JOBS_DIR, exist_ok=True)
     jid = time.strftime("%Y%m%d-%H%M%S")
@@ -133,7 +137,7 @@ def start_job(title: str, commands: List[List[str]], meta: Optional[dict] = None
     return jid
 
 
-def list_jobs() -> List[dict]:
+def list_jobs() -> list[dict]:
     jobs = []
     for d in sorted(glob.glob(os.path.join(JOBS_DIR, "*")), reverse=True):
         m = load_json(os.path.join(d, "meta.json"))
@@ -211,6 +215,10 @@ METRICS = {
     "pass_f1": ("Pass detection (F1)", "num", True),
     "turnover_f1": ("Turnover detection (F1)", "num", True),
     "distance_rel_err_median": ("Distance covered error", "pct", False),
+    "label_possession_frame_acc": ("Possession vs your labels: right team", "pct", True),
+    "label_possession_abs_err_pts": ("Possession % error vs your labels", "pts", False),
+    "label_pass_f1": ("Passes vs your labels (F1)", "num", True),
+    "label_turnover_f1": ("Turnovers vs your labels (F1)", "num", True),
 }
 
 
@@ -224,7 +232,7 @@ def fmt(v, kind: str) -> str:
     return f"{v:.0f}" if kind == "int" else f"{v:.3f}"
 
 
-def browser_video(path: str) -> Optional[str]:
+def browser_video(path: str) -> str | None:
     """Path of a browser-playable (H.264) version of `path`; older MPEG-4 Part 2 videos need web_copy()."""
     import cv2
     if not os.path.exists(path):
@@ -257,3 +265,60 @@ def web_copy(path: str, progress=None) -> str:
             progress(min(1.0, k / n))
     v.release(); out.release()
     return web
+
+
+LABEL_VIDEO_DIR = os.path.join(ROOT, "static", "label_videos")
+
+
+def label_video(clip_dir: str, width: int = 960, progress=None) -> str:
+    """Light H.264 copy of a clip's frames for the labelling player (static/label_videos/<clip>.mp4)."""
+    import cv2
+    name = os.path.basename(clip_dir)
+    out_path = os.path.join(LABEL_VIDEO_DIR, f"{name}.mp4")
+    if os.path.exists(out_path):
+        return out_path
+    os.makedirs(LABEL_VIDEO_DIR, exist_ok=True)
+    frames = sorted(f for f in os.listdir(os.path.join(clip_dir, "img1")) if f.lower().endswith((".jpg", ".png")))
+    seq = Sequence(clip_dir)
+    first = cv2.imread(os.path.join(clip_dir, "img1", frames[0]))
+    h = int(round(first.shape[0] * width / first.shape[1] / 2)) * 2
+    tmp = out_path[:-4] + ".part.mp4"
+    w = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"avc1"), seq.fps, (width, h))
+    for k, f in enumerate(frames):
+        w.write(cv2.resize(cv2.imread(os.path.join(clip_dir, "img1", f)), (width, h), interpolation=cv2.INTER_AREA))
+        if progress and k % 25 == 0:
+            progress(k / len(frames))
+    w.release()
+    os.replace(tmp, out_path)
+    return out_path
+
+
+def team_kit_samples(clip_dir: str, n: int = 4, run_tracks: pd.DataFrame | None = None) -> dict[str, list]:
+    """
+    A few RGB crops per team to show the labeller which kit is team 1 / team 2.
+    Uses SoccerNet ground truth (left → 1, right → 2) when present, else a run's team A → 1, B → 2.
+    """
+    import cv2
+    seq = Sequence(clip_dir)
+    rows = []
+    if seq.has_gt:
+        g = pd.DataFrame(seq.gt)
+        g = g[(g.role == "player") & g.team.isin(["left", "right"])]
+        g = g.assign(t=g.team.map({"left": "1", "right": "2"}), track_id=g.id)
+        rows = g
+    elif run_tracks is not None and "team" in run_tracks:
+        g = run_tracks[(run_tracks.role == "player") & run_tracks.team.isin(["A", "B"])]
+        rows = g.assign(t=g.team.map({"A": "1", "B": "2"}))
+    out = {"1": [], "2": []}
+    if len(rows) == 0:
+        return out
+    rows = rows.assign(h=rows.y2 - rows.y1)
+    for t, gt in rows.groupby("t"):
+        ids = gt.groupby("track_id").h.median().sort_values(ascending=False).index[:n]
+        for tid in ids:
+            r = gt[gt.track_id == tid].sort_values("h").iloc[len(gt[gt.track_id == tid]) * 3 // 4]
+            img = cv2.imread(seq.frame_paths[int(r.frame) - 1])
+            c = img[int(max(0, r.y1)):int(r.y2), int(max(0, r.x1)):int(r.x2)]
+            if c.size:
+                out[t].append(cv2.cvtColor(cv2.resize(c, (60, 120)), cv2.COLOR_BGR2RGB))
+    return out

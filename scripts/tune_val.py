@@ -10,7 +10,6 @@ tracker.match_thresh=0.7).  Only tune here (game 4); the test games are for the 
 """
 import argparse
 import ast
-import glob
 import os
 import shutil
 import sys
@@ -62,7 +61,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
     ap.add_argument("--set", nargs="*", default=[])
-    ap.add_argument("--calib_from", default="outputs_val")
+    ap.add_argument("--calib_from", default="results/val")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seqs", nargs="*", default=None)
     a = ap.parse_args()
@@ -70,8 +69,9 @@ def main():
     with ProcessPoolExecutor(a.workers) as ex:
         for n in ex.map(run_one, [(s, a.out, a.set, a.calib_from) for s in seqs]):
             print(n, "done", flush=True)
-    import pandas as pd
     import warnings
+
+    import pandas as pd
     warnings.filterwarnings("ignore")
     from evaluate_pipeline import evaluate
     r = pd.DataFrame([evaluate(s, a.out) for s in seqs])

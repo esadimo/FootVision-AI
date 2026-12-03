@@ -1,12 +1,10 @@
-import os
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from src.data.soccernet import Sequence, parse_role
-from src.evaluation.metrics import (evaluate_ball, evaluate_detection, evaluate_teams,
-                                    evaluate_tracking)
+from src.evaluation.metrics import evaluate_ball, evaluate_detection, evaluate_teams, evaluate_tracking
 
 
 @pytest.fixture
@@ -68,6 +66,7 @@ def test_ball(seq):
 
 def test_calibration_keeper_check_flags_shifted_pitch():
     import pandas as pd
+
     from src.evaluation.metrics import calibration_keeper_check
     # identity homography: image px == pitch metres; keeper feet at x = 3 m (near goal) or 40 m (shifted)
     gt = pd.DataFrame({"frame": [1, 6], "role": "goalkeeper", "x1": [2.0, 2.0], "x2": [4.0, 4.0],

@@ -3,7 +3,7 @@ src.visualization.overlays — Overlay drawing and live visualization window man
 """
 
 import cv2
-import numpy as np
+
 
 def show_frame(arg1, arg2=None, delay_ms: int = 1) -> bool:
     """
@@ -28,7 +28,7 @@ def show_frame(arg1, arg2=None, delay_ms: int = 1) -> bool:
     # Create a resizable window to fit different monitor scales
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
 
-    
+
     # Scale window bounds to a reasonable starting scale while preserving aspect ratio
     h, w = frame.shape[:2]
     max_w, max_h = 1280, 720
@@ -37,18 +37,18 @@ def show_frame(arg1, arg2=None, delay_ms: int = 1) -> bool:
         cv2.resizeWindow(window_name, int(w * scale), int(h * scale))
     else:
         cv2.resizeWindow(window_name, w, h)
-        
+
     cv2.imshow(window_name, frame)
-    
+
     # Listen to keyboard input
     key = cv2.waitKey(delay_ms) & 0xFF
-    
+
     # Check for quit command: 'q' key (113) or ESC (27)
     if key == ord('q') or key == 27:
         print("\n  [Viewer] Quit request received. Closing window...")
         cv2.destroyWindow(window_name)
         return False
-        
+
     # Check for pause toggle: Spacebar (32)
     elif key == ord(' '):
         print("\n  [Viewer] Paused. Press Spacebar to resume, or 'q' to quit.")
@@ -61,7 +61,7 @@ def show_frame(arg1, arg2=None, delay_ms: int = 1) -> bool:
                 print("  [Viewer] Quit request received during pause. Closing window...")
                 cv2.destroyWindow(window_name)
                 return False
-                
+
     return True
 
 def close_all_windows() -> None:

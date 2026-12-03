@@ -2,14 +2,16 @@
 src.calibration.homography — Planar homography computation and point projection.
 """
 
+
+import json
+
 import cv2
 import numpy as np
-from typing import List, Tuple, Optional
 
 
 def compute_homography(
-    image_points: List[Tuple[float, float]],
-    pitch_points:  List[Tuple[float, float]]
+    image_points: list[tuple[float, float]],
+    pitch_points:  list[tuple[float, float]]
 ) -> np.ndarray:
     """
     Computes the 3x3 homography matrix H that maps image pixel coordinates
@@ -55,7 +57,7 @@ def compute_homography(
     return H
 
 
-def project_point(H: np.ndarray, x_px: float, y_px: float) -> Tuple[float, float]:
+def project_point(H: np.ndarray, x_px: float, y_px: float) -> tuple[float, float]:
     """
     Projects a single pixel coordinate (x_px, y_px) to pitch metric space
     using the homography matrix H.
@@ -82,8 +84,8 @@ def project_point(H: np.ndarray, x_px: float, y_px: float) -> Tuple[float, float
 
 
 def project_points_batch(H: np.ndarray,
-                          points_px: List[Tuple[float, float]]
-                          ) -> List[Tuple[float, float]]:
+                          points_px: list[tuple[float, float]]
+                          ) -> list[tuple[float, float]]:
     """
     Projects a list of pixel coordinates to pitch metric space in a single batch call.
     """
@@ -93,8 +95,6 @@ def project_points_batch(H: np.ndarray,
     result = cv2.perspectiveTransform(pts, H)
     return [(float(r[0][0]), float(r[0][1])) for r in result]
 
-
-import json
 
 
 def save_homography(H: np.ndarray, path: str) -> None:
@@ -108,7 +108,7 @@ def save_homography(H: np.ndarray, path: str) -> None:
     print(f"  [Calibration] Homography matrix saved to: {path}")
 
 
-def save_multikeyframe_homography(keyframes: List[dict], path: str) -> None:
+def save_multikeyframe_homography(keyframes: list[dict], path: str) -> None:
     """
     Saves multi-keyframe homographies to a JSON file.
     Each dict in keyframes: {'frame_idx': int, 'H': np.ndarray (or list)}
@@ -133,7 +133,7 @@ def load_homography(path: str):
     Supports both single static .npy and multi-keyframe .json formats.
     """
     if path.endswith(".json"):
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
         keyframes = []
         for kf in data.get("keyframes", []):
@@ -210,8 +210,8 @@ def get_homography_for_frame(calibration_data, frame_idx: int, img_w: int = 1920
 
 
 def compute_reprojection_error(H: np.ndarray,
-                                image_points: List[Tuple[float, float]],
-                                pitch_points:  List[Tuple[float, float]]) -> float:
+                                image_points: list[tuple[float, float]],
+                                pitch_points:  list[tuple[float, float]]) -> float:
     """
     Computes the mean reprojection error (in meters) to validate calibration quality.
     """

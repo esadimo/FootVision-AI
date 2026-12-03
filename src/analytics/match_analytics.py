@@ -11,6 +11,8 @@ Fixes relative to the phase 11–13 analytics:
     projected to the ground is far from its true position
   * possession changes only after a player controls the ball for `min_ctrl`
     frames; frames before the first control are 'none' and not counted
+  * brief touches by the other team during a challenge (< min_spell frames of possession or
+    < min_touch frames of control) are ignored, so a contested ball is not a string of turnovers
   * a pass needs two consecutive control episodes by different players of the same
     team AND the ball to travel ≥ min_pass_m; a change of team is a turnover
   * top speed is a robust high percentile of the smoothed speed, not the max
@@ -19,11 +21,9 @@ Fixes relative to the phase 11–13 analytics:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
-
 
 # ── smoothing ─────────────────────────────────────────────────────────────────
 
@@ -81,11 +81,45 @@ class EventParams:
     control_m: float = 1.5      # pitch distance ball(ground proj) ↔ feet
     box_margin: float = 0.25    # widen the box by this fraction of its width (image test)
     min_ctrl: int = 3           # frames of control before possession is credited
-    min_pass_m: float = 3.0
+    min_pass_m: float = 3.0     # a same-team handover is a pass only if the ball, or the passer and the
+                                # receiver, are this far apart (closer: one player re-identified)
     max_pass_frames: int = 125  # 5 s — longer gaps are not one pass
     max_hold: int = 50          # >0: possession lapses to none this many frames after the last control
                                 # (loose / dead ball); 0 keeps it until the other team controls
+    min_spell: int = 30         # a turnover needs the other team to keep the ball this many frames
+                                # (shorter spells in a challenge are ignored; tuned on hand labels)
+    min_touch: int = 4          # ... and its players to control it this many frames in all
+    air_kink_deg: float = 50.0  # >0: a ball in the upper half of a box (header, throw-in, chest) is a
+                                # touch when its image path turns by at least this angle there
+    air_span: int = 1           # ... credited to the frames within ±air_span of the turn
+    fly_len: int = 6            # >0: a control episode this short is dropped when the ball flies straight
+                                # through the box (no turn ≥ fly_kink_deg, image speed ≥ fly_px / frame):
+                                # a pass passing behind or in front of a player is not a touch
+    fly_kink_deg: float = 35.0
+    fly_px: float = 4.0
     fps: float = 25.0
+
+
+def ball_kinks(ball: pd.DataFrame, min_deg: float, k: int = 3, min_px: float = 4.0) -> np.ndarray:
+    """Frames where the ball's image path turns by ≥ min_deg (in vs out over k frames), or the ball
+    starts / stops (one side moves < min_px while the other moves ≥ 3·min_px)."""
+    b = ball.set_index("frame")[["x", "y"]].sort_index()
+    b = b.reindex(np.arange(b.index.min(), b.index.max() + 1))
+    p = b.to_numpy(float)
+    out = []
+    for i in range(k, len(p) - k):
+        vin, vout = p[i] - p[i - k], p[i + k] - p[i]
+        if np.isnan(vin).any() or np.isnan(vout).any():
+            continue
+        a, c = np.linalg.norm(vin), np.linalg.norm(vout)
+        if min(a, c) < min_px:
+            if max(a, c) >= 3 * min_px:
+                out.append(b.index[i])
+            continue
+        ang = np.degrees(np.arccos(np.clip(vin @ vout / (a * c), -1, 1)))
+        if ang >= min_deg:
+            out.append(b.index[i])
+    return np.array(out, dtype=int)
 
 
 def control_per_frame(people: pd.DataFrame, ball: pd.DataFrame, p: EventParams = EventParams()) -> pd.DataFrame:
@@ -95,14 +129,19 @@ def control_per_frame(people: pd.DataFrame, ball: pd.DataFrame, p: EventParams =
     Returns per frame: controller track_id (or -1), team, method.
     """
     b = ball.set_index("frame")
+    air = set()
+    if p.air_kink_deg > 0 and b.x.notna().sum() > 2 * 3 + 1:
+        for kf in ball_kinks(ball, p.air_kink_deg):
+            air.update(range(kf - p.air_span, kf + p.air_span + 1))
     rows = []
     for f, g in people[people.role.isin(["player", "goalkeeper"]) & (people.team != "")].groupby("frame"):
         if f not in b.index or np.isnan(b.at[f, "x"]):
             continue
         bx, by = b.at[f, "x"], b.at[f, "y"]
         w = (g.x2 - g.x1).to_numpy()
+        top = g.y1 - 0.1 * (g.y2 - g.y1) if f in air else g.y1 + 0.5 * (g.y2 - g.y1)
         inside = ((bx >= g.x1 - p.box_margin * w) & (bx <= g.x2 + p.box_margin * w) &
-                  (by >= g.y1 + 0.5 * (g.y2 - g.y1)) & (by <= g.y2 + 0.15 * (g.y2 - g.y1))).to_numpy()
+                  (by >= top) & (by <= g.y2 + 0.15 * (g.y2 - g.y1))).to_numpy()
         dm = np.full(len(g), np.inf)
         if "bx" in b.columns and not np.isnan(b.at[f, "bx"]):
             dm = np.hypot(g.sx.to_numpy() - b.at[f, "bx"], g.sy.to_numpy() - b.at[f, "by"])
@@ -110,10 +149,60 @@ def control_per_frame(people: pd.DataFrame, ball: pd.DataFrame, p: EventParams =
         dimg = np.hypot(((g.x1 + g.x2) / 2 - bx).to_numpy(), (g.y2 - by).to_numpy()) / np.maximum((g.y2 - g.y1).to_numpy(), 1)
         cand = inside | (dm <= p.control_m)
         if not cand.any():
-            rows.append((f, -1, "", "")); continue
+            rows.append((f, -1, "", "", np.nan, np.nan)); continue
         k = int(np.argmin(np.where(cand, dimg, np.inf)))
-        rows.append((f, int(g.track_id.iloc[k]), g.team.iloc[k], "image" if inside[k] else "pitch"))
-    return pd.DataFrame(rows, columns=["frame", "controller", "ctrl_team", "method"])
+        rows.append((f, int(g.track_id.iloc[k]), g.team.iloc[k], "image" if inside[k] else "pitch",
+                     float(g.sx.iloc[k]) if "sx" in g else np.nan, float(g.sy.iloc[k]) if "sy" in g else np.nan))
+    return pd.DataFrame(rows, columns=["frame", "controller", "ctrl_team", "method", "px", "py"])
+
+
+def fly_through(episodes: list, ball: pd.DataFrame, max_len: int, kink_deg: float, min_px: float) -> list:
+    """Drop short control episodes where the ball keeps a straight, fast path (no touch)."""
+    if max_len <= 0 or ball.x.notna().sum() < 8:
+        return episodes
+    b = ball.set_index("frame")[["x", "y"]].sort_index()
+    kinks = set(ball_kinks(ball, kink_deg).tolist())
+    out = []
+    for pid, s, e in episodes:
+        if e - s + 1 <= max_len:
+            w = b.loc[s - 1:e + 1].to_numpy(float)
+            step = np.hypot(*np.diff(w, axis=0).T)
+            step = step[~np.isnan(step)]
+            turned = any(f in kinks for f in range(s - 2, e + 3))
+            if len(step) and np.median(step) >= min_px and not turned:
+                continue
+        out.append((pid, s, e))
+    return out
+
+
+def drop_contested(episodes: list, team_of: dict, min_spell: int, max_hold: int = 0, min_touch: int = 0) -> list:
+    """
+    Remove brief touches by the other team during a challenge.  A team "spell" is a run of
+    consecutive control episodes by one team; it lasts from its first touch until the next spell
+    starts (or max_hold frames after its last touch).  A spell shorter than `min_spell` frames is a
+    contested touch, not a change of possession, and is dropped — shortest first, so neighbouring
+    spells of the same team then join up.  The first and last spells of the clip are kept even when
+    short (they may be cut by the clip).  With min_touch, a spell whose players together control the
+    ball for fewer than min_touch frames is dropped too (an opponent next to the ball, not a tackle).
+    """
+    eps = list(episodes)
+    while True:
+        spells, i = [], 0
+        while i < len(eps):
+            j = i
+            while j + 1 < len(eps) and team_of.get(eps[j + 1][0], "") == team_of.get(eps[i][0], ""):
+                j += 1
+            end = eps[j + 1][1] - 1 if j + 1 < len(eps) else eps[j][2]
+            if max_hold > 0:
+                end = min(end, eps[j][2] + max_hold)
+            touch = sum(e - s + 1 for _, s, e in eps[i:j + 1])
+            spells.append((i, j, end - eps[i][1] + 1, touch))
+            i = j + 1
+        inner = [s for s in spells[1:-1] if s[2] < min_spell or s[3] < min_touch]
+        if not inner:
+            return eps
+        i, j = min(inner, key=lambda s: (s[3] >= min_touch, s[2]))[:2]
+        eps = eps[:i] + eps[j + 1:]
 
 
 def possession_and_events(ctrl: pd.DataFrame, ball: pd.DataFrame, n_frames: int,
@@ -138,7 +227,10 @@ def possession_and_events(ctrl: pd.DataFrame, ball: pd.DataFrame, n_frames: int,
     if cur != -1:
         episodes.append((cur, start, last))
     team_of = dict(zip(ctrl.controller, ctrl.ctrl_team))
+    episodes = fly_through(episodes, ball, p.fly_len, p.fly_kink_deg, p.fly_px)
     episodes = [(pid, s, e) for pid, s, e in episodes if e - s + 1 >= p.min_ctrl]
+    if p.min_spell > 0 or p.min_touch > 0:
+        episodes = drop_contested(episodes, team_of, p.min_spell, p.max_hold, p.min_touch)
 
     poss = np.array([""] * n_frames, dtype=object)
     for i, (pid, s, e) in enumerate(episodes):
@@ -149,16 +241,22 @@ def possession_and_events(ctrl: pd.DataFrame, ball: pd.DataFrame, n_frames: int,
     c["possession"] = poss
 
     bpos = ball.set_index("frame")
+    ppos = (ctrl.dropna(subset=["px"]).set_index(["frame", "controller"])[["px", "py"]]
+            if "px" in ctrl else pd.DataFrame(columns=["px", "py"]))
     events = []
     for (p1, s1, e1), (p2, s2, e2) in zip(episodes[:-1], episodes[1:]):
+        t1, t2 = team_of.get(p1, ""), team_of.get(p2, "")
         if p1 == p2 or s2 - e1 > p.max_pass_frames:
             continue
-        t1, t2 = team_of.get(p1, ""), team_of.get(p2, "")
         dist = np.nan
         if "bx" in bpos and e1 in bpos.index and s2 in bpos.index:
             dist = float(np.hypot(bpos.at[s2, "bx"] - bpos.at[e1, "bx"], bpos.at[s2, "by"] - bpos.at[e1, "by"]))
         if t1 == t2:
-            if not np.isnan(dist) and dist < p.min_pass_m:
+            far = dist
+            if (e1, p1) in ppos.index and (s2, p2) in ppos.index:
+                a, b2 = ppos.loc[(e1, p1)], ppos.loc[(s2, p2)]
+                far = np.nanmax([dist, float(np.hypot(a.px - b2.px, a.py - b2.py))])
+            if not np.isnan(far) and far < p.min_pass_m:
                 continue          # same team, ball hardly moved: tracking swap / dribble, not a pass
             kind = "Pass"
         else:
@@ -170,7 +268,7 @@ def possession_and_events(ctrl: pd.DataFrame, ball: pd.DataFrame, n_frames: int,
                                             "from_team", "to_team", "event_type", "ball_travel_m"])
 
 
-def possession_share(c: pd.DataFrame) -> Dict[str, float]:
+def possession_share(c: pd.DataFrame) -> dict[str, float]:
     v = c.possession[c.possession.isin(["A", "B"])]
     if v.empty:
         return {"A": np.nan, "B": np.nan}

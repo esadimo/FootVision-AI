@@ -27,15 +27,20 @@ src.calibration.homography.
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence, Tuple
-
 import cv2
 import numpy as np
 from scipy.optimize import least_squares
 
-from src.calibration.pitch_model import (CENTER_CIRCLE_RADIUS, GOAL_AREA_DEPTH, GOAL_AREA_WIDTH,
-                                         PENALTY_BOX_DEPTH, PENALTY_BOX_WIDTH, PENALTY_SPOT_DIST,
-                                         PITCH_LENGTH, PITCH_WIDTH)
+from src.calibration.pitch_model import (
+    CENTER_CIRCLE_RADIUS,
+    GOAL_AREA_DEPTH,
+    GOAL_AREA_WIDTH,
+    PENALTY_BOX_DEPTH,
+    PENALTY_BOX_WIDTH,
+    PENALTY_SPOT_DIST,
+    PITCH_LENGTH,
+    PITCH_WIDTH,
+)
 
 L, W = PITCH_LENGTH, PITCH_WIDTH
 
@@ -43,7 +48,7 @@ L, W = PITCH_LENGTH, PITCH_WIDTH
 # ── pitch template ────────────────────────────────────────────────────────────
 
 def _segments(L: float, W: float):
-    segs: List[Tuple[Tuple[float, float], Tuple[float, float]]] = [
+    segs: list[tuple[tuple[float, float], tuple[float, float]]] = [
         ((0, 0), (L, 0)), ((0, W), (L, W)), ((0, 0), (0, W)), ((L, 0), (L, W)),
         ((L / 2, 0), (L / 2, W)),
     ]
@@ -106,8 +111,8 @@ def grass_mask(frame: np.ndarray) -> np.ndarray:
     return cv2.resize(filled, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST)
 
 
-def line_mask(frame: np.ndarray, boxes: Optional[np.ndarray] = None,
-              grass: Optional[np.ndarray] = None) -> np.ndarray:
+def line_mask(frame: np.ndarray, boxes: np.ndarray | None = None,
+              grass: np.ndarray | None = None) -> np.ndarray:
     """Binary mask of painted pitch-line pixels (thin, brighter and less saturated than local grass)."""
     lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
     lum = lab[:, :, 0]
@@ -158,7 +163,7 @@ def _visible_template(Hinv: np.ndarray, shape, margin: int = 5) -> np.ndarray:
 
 
 def refine_homography(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray,
-                      prior_weight: float = 0.02, max_dist: float = 25.0) -> Tuple[np.ndarray, Dict]:
+                      prior_weight: float = 0.02, max_dist: float = 25.0) -> tuple[np.ndarray, dict]:
     """
     Refine image→pitch homography H so projected template lines land on detected lines.
 
@@ -205,7 +210,7 @@ def refine_homography(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray,
 
 
 def shift_search(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray,
-                 max_shift: int = 240, step: int = 8, clip: float = 10.0) -> Tuple[np.ndarray, Dict]:
+                 max_shift: int = 240, step: int = 8, clip: float = 10.0) -> tuple[np.ndarray, dict]:
     """
     Coarse global search for an image-space translation of the projected template
     that best overlays the detected lines (captures fast pans the motion model missed).
@@ -247,7 +252,7 @@ def shift_search(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray,
     return Hn / Hn[2, 2], {"shift": best}
 
 
-def alignment_score(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray) -> Dict[str, float]:
+def alignment_score(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray) -> dict[str, float]:
     """How well H explains the visible lines: median px distance & % of points within 3/5 px."""
     Hinv = np.linalg.inv(H)
     pts = _visible_template(Hinv, dfield.shape)
@@ -264,7 +269,7 @@ def alignment_score(H: np.ndarray, dfield: np.ndarray, valid: np.ndarray) -> Dic
 
 # ── camera motion between frames ──────────────────────────────────────────────
 
-def camera_motion(prev_gray: np.ndarray, gray: np.ndarray, mask: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
+def camera_motion(prev_gray: np.ndarray, gray: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray | None:
     """Homography mapping prev-frame pixels → current-frame pixels (static background only)."""
     pts = cv2.goodFeaturesToTrack(prev_gray, maxCorners=1500, qualityLevel=0.005, minDistance=8, mask=mask)
     if pts is None or len(pts) < 30:
@@ -294,10 +299,10 @@ class LineHomographyTracker:
         self.refine_every = refine_every
         self.t = 0
 
-    def step(self, frame: np.ndarray, boxes: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict]:
+    def step(self, frame: np.ndarray, boxes: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         h, w = gray.shape
-        info: Dict = {}
+        info: dict = {}
 
         if self.prev_gray is not None:
             # motion from background features; mask out people (they move independently)

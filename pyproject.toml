@@ -5,11 +5,71 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "footvision-ai"
 version = "0.1.0"
-description = "Automated football match analysis from recorded video"
+description = "Automated football match analysis from broadcast video"
+readme = "README.md"
 requires-python = ">=3.12"
+dependencies = [
+    # vision & deep learning
+    "torch>=2.15",
+    "torchvision>=0.29",
+    "ultralytics>=8.4.208",  # YOLO26 detector + BoT-SORT tracker
+    "lap>=0.5.14",           # linear assignment, used by the ultralytics trackers
+    "opencv-python>=5.0",
+    # numerics & data
+    "numpy>=2.5",
+    "pandas>=3.1",
+    "scipy>=1.18",
+    "pyyaml>=6.0",
+    "tqdm>=4.70",
+    # evaluation against SoccerNet ground truth
+    "soccernet>=0.2.0",
+    "trackeval>=1.3.0",
+    # web app
+    "streamlit>=1.67",
+    "plotly>=7.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "ruff>=0.14",
+]
 
 [tool.setuptools.packages.find]
-# Discover all packages rooted at the project directory.
-# This makes `src`, `src.video`, `src.detection`, etc. importable.
+# `src` is the import package (`from src.tracking import ...`).
 where = ["."]
 include = ["src*"]
+
+# On Linux (CI) take the CPU build of PyTorch instead of the multi-GB CUDA build.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+# pyflakes, pycodestyle errors/warnings, import sorting, pyupgrade, bugbear
+select = ["F", "E", "W", "I", "UP", "B"]
+ignore = [
+    "E702", "E741",  # `a = 1; b = 2` and short names like `l` are used deliberately in numeric code
+    "E731",          # small lambdas assigned to names
+    "B905",          # zip() without strict=
+    "B007",          # unused loop variables kept for readability (`for tid, g in ...`)
+    "B008",          # `p: Params = Params()` defaults; the param dataclasses are never mutated
+    "B023",          # closures defined in a loop are always called within the same iteration
+]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["E402"]  # scripts put the project root on sys.path before importing src
+"tests/*" = ["E402"]

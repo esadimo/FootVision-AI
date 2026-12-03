@@ -1,11 +1,8 @@
 """
-src.tracking — Multi-object tracking modules.
+src.tracking — multi-object tracking.
 
-Modules
--------
-player_tracker      : Wrap a tracker (ByteTrack / BoT-SORT) and assign temporary
-                      track IDs to player detections across consecutive frames.
-ball_tracker        : Dedicated ball tracker with state estimation and gap filling.
-trajectory_filter   : Smooth raw tracked positions, remove outliers and interpolate
-                      short gaps using Kalman filtering or Savitzky-Golay.
+reid            : appearance embeddings for player re-identification.
+stitching       : join track fragments of the same player.
+ball_trajectory : ball trajectory from per-frame candidates (dynamic programming).
+ball_zoom       : zoomed second detection pass for small balls.
 """

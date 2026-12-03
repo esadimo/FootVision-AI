@@ -16,8 +16,8 @@ pieces get new track ids; tracklet stitching then re-joins correct pieces.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -34,7 +34,7 @@ class SplitParams:
     min_track: int = 40        # frames; shorter tracks are left alone
 
 
-def team_scores(read_frame: Callable[[int], np.ndarray], rows: pd.DataFrame, model: Dict) -> pd.DataFrame:
+def team_scores(read_frame: Callable[[int], np.ndarray], rows: pd.DataFrame, model: dict) -> pd.DataFrame:
     """Signed score per row: (dA − dB)/(dA + dB) < 0 ⇒ looks like team A."""
     out = []
     for f, g in rows.groupby("frame"):
@@ -93,7 +93,7 @@ def split_points(frames: np.ndarray, score: np.ndarray, p: SplitParams) -> list:
     return [int((frames[runs[k][2]] + frames[runs[k + 1][1]]) // 2 + 1) for k in range(len(runs) - 1)]
 
 
-def split_team_switches(tracks: pd.DataFrame, read_frame: Callable[[int], np.ndarray], model: Optional[Dict],
+def split_team_switches(tracks: pd.DataFrame, read_frame: Callable[[int], np.ndarray], model: dict | None,
                         p: SplitParams = SplitParams()) -> pd.DataFrame:
     """Return tracks with cross-team identity swaps cut into separate track ids."""
     if model is None or "role" not in tracks:

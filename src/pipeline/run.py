@@ -13,16 +13,21 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Optional
 
 import cv2
 import numpy as np
 import pandas as pd
 
-from src.analytics.match_analytics import (EventParams, control_per_frame, player_stats, possession_and_events,
-                                           possession_share, smooth_tracks, team_shape)
-from src.calibration.camera_model import (_cues_for, _fit_frame, calibrate_sequence, pitch_error_m,
-                                          repair_calibration)
+from src.analytics.match_analytics import (
+    EventParams,
+    control_per_frame,
+    player_stats,
+    possession_and_events,
+    possession_share,
+    smooth_tracks,
+    team_shape,
+)
+from src.calibration.camera_model import _cues_for, _fit_frame, calibrate_sequence, pitch_error_m, repair_calibration
 from src.data.soccernet import Sequence
 from src.pipeline.detect_track import BALL_CLASS, PERSON_CLASSES, dets_to_frame, load_or_detect, track_cached
 from src.pipeline.roles_teams import assign_roles_and_teams
@@ -42,13 +47,13 @@ class PipelineConfig:
     det_conf: float = 0.05
     device: str = "mps"
     cache_dir: str = "data/cache"
-    tracker: Dict = field(default_factory=lambda: {
+    tracker: dict = field(default_factory=lambda: {
         "tracker_type": "botsort", "track_high_thresh": 0.35, "track_low_thresh": 0.1, "new_track_thresh": 0.25,
         "track_buffer": 30, "match_thresh": 0.9, "fuse_score": True, "gmc_method": "sparseOptFlow",
         "proximity_thresh": 0.2, "appearance_thresh": 0.8, "with_reid": True,
         "model": "models/tracking/reid_yolo26s.pt"})   # player re-ID (src/tracking/reid.py); falls back if missing
     mask_conf: float = 0.3            # detections used to mask people during calibration
-    H_init: Optional[str] = None      # optional manual first-frame homography (else fully automatic)
+    H_init: str | None = None      # optional manual first-frame homography (else fully automatic)
     reid_model: str = "models/tracking/reid_yolo26s.pt"   # appearance for stitching ("" = kit colour only)
     stitch: StitchParams = field(default_factory=lambda: StitchParams(
         max_gap=250, w_app=2.0, app_metric="cos", app_gate=0.55, app_gate_long=0.35, reid_max_gap=750))
@@ -74,7 +79,7 @@ def _frame_reader(seq: Sequence):
     return read
 
 
-def calibrate(seq: Sequence, dets: Dict, cfg: PipelineConfig, out_dir: str, log=print):
+def calibrate(seq: Sequence, dets: dict, cfg: PipelineConfig, out_dir: str, log=print):
     path = os.path.join(out_dir, "calibration.json")
     df = dets_to_frame(dets)
     m = df[df.cls.isin(PERSON_CLASSES) & (df.conf >= cfg.mask_conf)]
@@ -115,7 +120,7 @@ def calibrate(seq: Sequence, dets: Dict, cfg: PipelineConfig, out_dir: str, log=
     return {i + 1: np.array(h) for i, h in enumerate(d["H"])}, d
 
 
-def calibration_confidence(calib: Dict, bad: float = 0.5, low_share: float = 0.2) -> Dict:
+def calibration_confidence(calib: dict, bad: float = 0.5, low_share: float = 0.2) -> dict:
     """Ground-truth-free calibration confidence from the per-frame people-size self-check."""
     sc = np.array([np.nan if v is None else v for v in calib.get("self_check", [])], float)
     if not len(sc) or np.isnan(sc).all():
@@ -126,7 +131,7 @@ def calibration_confidence(calib: Dict, bad: float = 0.5, low_share: float = 0.2
 
 
 def run_sequence(seq_dir: str, out_root: str = "outputs", cfg: PipelineConfig = PipelineConfig(),
-                 legacy: bool = True, log=print) -> Dict:
+                 legacy: bool = True, log=print) -> dict:
     seq = Sequence(seq_dir)
     out_dir = os.path.join(out_root, seq.name)
     os.makedirs(out_dir, exist_ok=True)
@@ -212,7 +217,7 @@ def run_sequence(seq_dir: str, out_root: str = "outputs", cfg: PipelineConfig = 
 
 
 def write_legacy(seq, out_root, sm, ball, poss, events, stats, shape, H, fps):
-    """Files with the phase-script names so app.py and phase14_ultimate_video.py keep working."""
+    """Files with the phase-script names read by scripts/render_video.py."""
     n = seq.name
     lab = sm.apply(lambda r: ("GK " if r.role == "goalkeeper" else "") + (f"Team {r.team}" if r.team else
                    ("Referee" if r.role == "referee" else "Staff/GK")), axis=1)

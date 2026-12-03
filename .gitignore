@@ -27,6 +27,8 @@ ENV/
 # =============================================================================
 yolov8n.pt
 data/SoccerNet/
+# converted from the gated SoccerNet SN-BAS-2024 labels; not ours to publish
+data/labels_bas/
 data/raw/*
 data/clips/*
 data/frames/*
@@ -93,16 +95,9 @@ data/cache/
 data/yolo_soccernet/
 runs/
 outputs/SNMOT-*/
-outputs_new/
-outputs_val/
-outputs_test/
-outputs_test_v2/
-outputs_test_v3/
-outputs_v2/
-outputs_test_v4/
-outputs_test_v5/
-outputs_test_v6/
-outputs_test_v*.txt
-outputs_ui/
+results/
 outputs/*_web.mp4
 .claude/
+
+# labelling player videos (regenerated from the frames on demand)
+static/label_videos/

@@ -1,11 +1,13 @@
 """
-Score a full pipeline run (outputs/<seq>/) against SoccerNet ground truth.
+Score a full pipeline run (<run>/<seq>/, e.g. results/test_v7/SNMOT-116/) against SoccerNet ground truth.
 
 Detection, tracking, roles, teams and ball are scored directly against GT.
 Possession and passes have no human labels in SoccerNet-Tracking, so they are
 scored against the *same analytics applied to the ground-truth tracks, teams and
 ball* ("GT-derived") — this measures how much upstream errors distort them.
 Physical stats are compared the same way (distance per matched player).
+Clips labelled by hand on the web app's "Label events" page (data/labels/<clip>.json) also get
+label_* scores against those human labels.
 
 Usage:
     python scripts/evaluate_pipeline.py --runs runs/pipeline_test --seqs data/SoccerNet/tracking/train/SNMOT-062
@@ -22,12 +24,19 @@ import pandas as pd
 project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, project_root)
 
-from src.analytics.match_analytics import (control_per_frame, possession_and_events, possession_share,  # noqa: E402
-                                           smooth_tracks)
+from src.analytics.match_analytics import control_per_frame, possession_and_events, possession_share, smooth_tracks  # noqa: E402
 from src.data.soccernet import Sequence  # noqa: E402
-from src.evaluation.metrics import (_matched_pairs, calibration_height_check, calibration_keeper_check,  # noqa: E402
-                                    evaluate_ball,
-                                    evaluate_roles, evaluate_teams, evaluate_tracking, gt_ball)
+from src.evaluation.event_labels import load_labels, score_against_labels  # noqa: E402
+from src.evaluation.metrics import (  # noqa: E402
+    _matched_pairs,
+    calibration_height_check,
+    calibration_keeper_check,
+    evaluate_ball,
+    evaluate_roles,
+    evaluate_teams,
+    evaluate_tracking,
+    gt_ball,
+)
 from src.tracking.stitching import foot_points_pitch  # noqa: E402
 
 
@@ -129,6 +138,11 @@ def evaluate(seq_dir: str, run_root: str, event_params=None) -> dict:
             if gid in gdist and gdist[gid] > 10:
                 errs.append(abs(dist - gdist[gid]) / gdist[gid])
     out["distance_rel_err_median"] = float(np.median(errs)) if errs else np.nan
+
+    # human event labels (web app "Label events" page), when this clip has been labelled
+    labels = load_labels(seq.name, os.path.join(project_root, "data", "labels"))
+    if labels and labels.get("marks"):
+        out.update({k: v for k, v in score_against_labels(labels, poss, ev).items() if k != "label_team_map"})
     return out
 
 

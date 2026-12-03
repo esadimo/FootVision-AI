@@ -9,6 +9,7 @@ Pages:
     Match           — video, pitch view, possession, events and player stats of an analysed clip
     Accuracy        — scores against ground truth; compare two runs
     Calibration     — the projected pitch drawn on each frame, per-frame confidence
+    Label events    — mark possession and passes by hand; the pipeline is scored against them
 """
 
 import os
@@ -26,5 +27,6 @@ pages = [
     st.Page("ui/page_analyse.py", title="Analyse a clip", icon="▶️"),
     st.Page("ui/page_accuracy.py", title="Accuracy", icon="🎯"),
     st.Page("ui/page_calibration.py", title="Calibration", icon="📐"),
+    st.Page("ui/page_label.py", title="Label events", icon="🏷️"),
 ]
 st.navigation(pages).run()

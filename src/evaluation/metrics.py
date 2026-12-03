@@ -19,8 +19,6 @@ evaluate_ball        per-frame ball precision / recall at a pixel tolerance, mea
 
 from __future__ import annotations
 
-from typing import Dict, Optional
-
 import numpy as np
 import pandas as pd
 from scipy.optimize import linear_sum_assignment
@@ -69,7 +67,7 @@ def _boxes(df: pd.DataFrame) -> np.ndarray:
 # ── detection ─────────────────────────────────────────────────────────────────
 
 def evaluate_detection(seq: Sequence, det: pd.DataFrame, conf_thr: float = 0.0,
-                       iou_thr: float = 0.5, frames: Optional[set] = None) -> Dict[str, float]:
+                       iou_thr: float = 0.5, frames: set | None = None) -> dict[str, float]:
     """Class-agnostic person detection quality (ball rows in `det` must be excluded by caller)."""
     gt = _gt_people(seq)
     if frames is not None:
@@ -106,9 +104,9 @@ def evaluate_detection(seq: Sequence, det: pd.DataFrame, conf_thr: float = 0.0,
 
 # ── tracking (TrackEval) ──────────────────────────────────────────────────────
 
-def evaluate_tracking(seq: Sequence, trk: pd.DataFrame) -> Dict[str, float]:
+def evaluate_tracking(seq: Sequence, trk: pd.DataFrame) -> dict[str, float]:
     """HOTA / CLEAR / Identity metrics for people tracking using TrackEval's implementations."""
-    from trackeval.metrics import HOTA, CLEAR, Identity
+    from trackeval.metrics import CLEAR, HOTA, Identity
 
     gt = _gt_people(seq)
     n_t = seq.n_frames
@@ -158,7 +156,7 @@ def _matched_pairs(seq: Sequence, trk: pd.DataFrame, iou_thr: float = 0.5) -> pd
     return pd.DataFrame(rows)
 
 
-def evaluate_roles(seq: Sequence, trk: pd.DataFrame) -> Dict[str, float]:
+def evaluate_roles(seq: Sequence, trk: pd.DataFrame) -> dict[str, float]:
     """Accuracy of predicted role ∈ {player, goalkeeper, referee} on matched GT people."""
     m = _matched_pairs(seq, trk)
     m = m[m.gt_role.isin(["player", "goalkeeper", "referee"])]
@@ -175,7 +173,7 @@ def evaluate_roles(seq: Sequence, trk: pd.DataFrame) -> Dict[str, float]:
     return out
 
 
-def evaluate_teams(seq: Sequence, trk: pd.DataFrame) -> Dict[str, float]:
+def evaluate_teams(seq: Sequence, trk: pd.DataFrame) -> dict[str, float]:
     """
     Team accuracy over matched GT players/goalkeepers that have a team.
     Predicted team values are 'A' / 'B' (anything else counts as wrong);
@@ -205,7 +203,7 @@ def gt_ball(seq: Sequence) -> pd.DataFrame:
     return b.groupby("frame")[["x", "y"]].first().reset_index()
 
 
-def evaluate_ball(seq: Sequence, ball: pd.DataFrame, tol_px: float = 15.0) -> Dict[str, float]:
+def evaluate_ball(seq: Sequence, ball: pd.DataFrame, tol_px: float = 15.0) -> dict[str, float]:
     """
     Frame-level ball localisation.
       recall    : fraction of GT-ball frames with a prediction within tol_px
@@ -238,6 +236,7 @@ def calibration_height_check(H_frames, gt: pd.DataFrame, every: int = 5, person_
     Returns median ratio, fraction within ±tol, and fraction of feet inside the pitch (±3 m).
     """
     import cv2
+
     from src.calibration.camera_model import decompose
     g = gt[(gt.role != "ball") & ((gt.frame - 1) % every == 0)]
     ratios, inside = [], []

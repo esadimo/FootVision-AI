@@ -19,7 +19,6 @@ process recorded video we can look at the whole clip and join fragments:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -40,12 +39,12 @@ class StitchParams:
     # cosine distance, links above app_gate are refused, and gaps up to reid_max_gap are allowed
     # (positions say little after several seconds; a distinctive appearance still does).
     app_metric: str = "l2"      # "l2" (kit colour, legacy) | "cos" (re-ID)
-    app_gate: Optional[float] = None
-    reid_max_gap: Optional[int] = None
+    app_gate: float | None = None
+    reid_max_gap: int | None = None
     app_gate_long: float = 0.25  # stricter gate for links longer than max_gap
 
 
-def foot_points_pitch(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray]) -> pd.DataFrame:
+def foot_points_pitch(tracks: pd.DataFrame, H_by_frame: dict[int, np.ndarray]) -> pd.DataFrame:
     """Add pitch_x / pitch_y (metres) from the bottom-centre of each box."""
     t = tracks.copy()
     px = np.full(len(t), np.nan); py = np.full(len(t), np.nan)
@@ -80,9 +79,9 @@ def _summaries(t: pd.DataFrame, fps: float) -> pd.DataFrame:
     return pd.DataFrame(rows).set_index("track_id")
 
 
-def stitch_tracklets(tracks: pd.DataFrame, H_by_frame: Dict[int, np.ndarray],
-                     labels: Optional[Dict[int, str]] = None,
-                     appearance: Optional[Dict[int, np.ndarray]] = None,
+def stitch_tracklets(tracks: pd.DataFrame, H_by_frame: dict[int, np.ndarray],
+                     labels: dict[int, str] | None = None,
+                     appearance: dict[int, np.ndarray] | None = None,
                      p: StitchParams = StitchParams()) -> pd.DataFrame:
     """
     tracks     : frame, track_id, x1..y2 (one tracker run)

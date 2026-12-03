@@ -6,7 +6,10 @@ Usage:
 Best weights are copied from the trainer save_dir to models/detection/<name>.pt.
 Resume: python scripts/train_detector.py --resume runs/detect/runs/detect/<name>/weights/last.pt --batch 4
 """
-import argparse, os, shutil, sys
+import argparse
+import os
+import shutil
+import sys
 
 from ultralytics import YOLO
 

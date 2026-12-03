@@ -6,8 +6,19 @@ import tempfile
 
 import streamlit as st
 
-from ui.common import (PY, ROOT, clip_label, discover_clips, import_video, job_progress, job_status, list_jobs,
-                       read_log, rel, start_job, stop_job)
+from ui.common import (
+    PY,
+    clip_label,
+    discover_clips,
+    import_video,
+    job_progress,
+    job_status,
+    list_jobs,
+    read_log,
+    rel,
+    start_job,
+    stop_job,
+)
 
 st.title("Analyse a clip")
 st.caption("Runs the full pipeline: detection, tracking, camera calibration, teams, ball, possession, "
@@ -49,7 +60,7 @@ else:
 
 st.subheader("Options")
 c1, c2 = st.columns(2)
-out_dir = c1.text_input("Save results in folder", value="outputs_ui",
+out_dir = c1.text_input("Save results in folder", value="results/ui",
                         help="A folder in the project. The Match, Accuracy and Calibration pages list it.")
 video = c2.checkbox("Also render the annotated video", value=True, help="Adds a few minutes.")
 has_gt = bool(clip_dir) and os.path.exists(os.path.join(clip_dir, "gt", "gt.txt"))

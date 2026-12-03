@@ -1,0 +1,51 @@
+{
+ "clip": "SNMOT-194",
+ "fps": 25.0,
+ "n_frames": 750,
+ "marks": [
+  {
+   "frame": 76,
+   "key": "2"
+  },
+  {
+   "frame": 149,
+   "key": "P"
+  },
+  {
+   "frame": 273,
+   "key": "P"
+  },
+  {
+   "frame": 304,
+   "key": "1"
+  },
+  {
+   "frame": 429,
+   "key": "P"
+  },
+  {
+   "frame": 444,
+   "key": "0"
+  },
+  {
+   "frame": 498,
+   "key": "1"
+  },
+  {
+   "frame": 558,
+   "key": "P"
+  },
+  {
+   "frame": 610,
+   "key": "P"
+  },
+  {
+   "frame": 663,
+   "key": "0"
+  },
+  {
+   "frame": 666,
+   "key": "0"
+  }
+ ]
+}

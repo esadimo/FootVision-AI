@@ -24,7 +24,6 @@ import configparser
 import os
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -35,7 +34,7 @@ DET_CLASSES = {"player": 0, "goalkeeper": 1, "referee": 2, "ball": 3}
 DET_NAMES = {v: k for k, v in DET_CLASSES.items()}
 
 
-def parse_role(desc: str) -> Dict[str, Optional[str]]:
+def parse_role(desc: str) -> dict[str, str | None]:
     """Normalise a gameinfo role description into {'role', 'team', 'jersey'}."""
     raw = desc.strip()
     jersey = None
@@ -74,7 +73,7 @@ class Sequence:
 
     # ── metadata ────────────────────────────────────────────────────────────
     @cached_property
-    def seqinfo(self) -> Dict[str, str]:
+    def seqinfo(self) -> dict[str, str]:
         p = os.path.join(self.path, "seqinfo.ini")
         cfg = configparser.ConfigParser()
         if os.path.exists(p):
@@ -87,7 +86,7 @@ class Sequence:
         return float(self.seqinfo.get("framerate", 25))
 
     @cached_property
-    def frame_paths(self) -> List[str]:
+    def frame_paths(self) -> list[str]:
         d = os.path.join(self.path, "img1")
         files = sorted(f for f in os.listdir(d) if f.lower().endswith((".jpg", ".jpeg", ".png")))
         return [os.path.join(d, f) for f in files]
@@ -108,10 +107,10 @@ class Sequence:
         return os.path.exists(os.path.join(self.path, "gt", "gt.txt"))
 
     @cached_property
-    def roles(self) -> Dict[int, Dict[str, Optional[str]]]:
+    def roles(self) -> dict[int, dict[str, str | None]]:
         """GT track id → parsed role dict (from gameinfo.ini)."""
         p = os.path.join(self.path, "gameinfo.ini")
-        out: Dict[int, Dict[str, Optional[str]]] = {}
+        out: dict[int, dict[str, str | None]] = {}
         if not os.path.exists(p):
             return out
         with open(p, encoding="utf-8", errors="ignore") as f:
@@ -157,7 +156,7 @@ class Sequence:
         return g[g["frame"] == frame]
 
 
-def list_sequences(root: str) -> List[Sequence]:
+def list_sequences(root: str) -> list[Sequence]:
     """All sequence folders (containing img1/) directly under `root`."""
     out = []
     for name in sorted(os.listdir(root)):

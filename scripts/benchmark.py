@@ -23,7 +23,7 @@ sys.path.insert(0, project_root)
 from src.data.soccernet import Sequence  # noqa: E402
 from src.evaluation.metrics import evaluate_ball, evaluate_detection, evaluate_tracking  # noqa: E402
 from src.pipeline.detect_track import BALL_CLASS, PERSON_CLASSES, cache_path, dets_to_frame, track_cached  # noqa: E402
-from src.tracking.ball_trajectory import BallTrajectoryParams, solve_ball_trajectory  # noqa: E402
+from src.tracking.ball_trajectory import solve_ball_trajectory  # noqa: E402
 
 
 def tracker_cfg(spec: str) -> dict:

@@ -2,15 +2,14 @@
 src.visualization.pitch_plots — Composite broadcast + 2D radar frame renderer.
 """
 
+
 import cv2
 import numpy as np
-from typing import Dict, List, Tuple, Optional
 
-from src.calibration.pitch_model import draw_pitch, PITCH_LENGTH, PITCH_WIDTH
-
+from src.calibration.pitch_model import PITCH_LENGTH, PITCH_WIDTH, draw_pitch
 
 # ─── Team Colors for 2D Radar Dots ───────────────────────────────────────────
-TEAM_DOT_COLORS: Dict[str, Tuple[int, int, int]] = {
+TEAM_DOT_COLORS: dict[str, tuple[int, int, int]] = {
     "Team A":    (200, 200, 255),   # Light red/white (navy-white kit)
     "Team B":    (50,  200,  50),   # Green
     "GK Team A": (0,   140, 255),   # Orange — GK Team A
@@ -20,7 +19,7 @@ TEAM_DOT_COLORS: Dict[str, Tuple[int, int, int]] = {
     "Unknown":   (180, 180, 180),   # Light gray
 }
 
-TEAM_TEXT_COLORS: Dict[str, Tuple[int, int, int]] = {
+TEAM_TEXT_COLORS: dict[str, tuple[int, int, int]] = {
     "Team A":    (200, 200, 255),
     "Team B":    (80,  255,  80),
     "GK Team A": (0,   160, 255),
@@ -42,7 +41,7 @@ DOT_BORDER  = 1
 
 def _meters_to_radar_px(x_m: float, y_m: float,
                          w: int = RADAR_W, h: int = RADAR_H,
-                         margin: int = RADAR_MARGIN) -> Tuple[int, int]:
+                         margin: int = RADAR_MARGIN) -> tuple[int, int]:
     """Converts pitch meter coordinates to radar canvas pixel coordinates."""
     usable_w = w - 2 * margin
     usable_h = h - 2 * margin
@@ -52,13 +51,13 @@ def _meters_to_radar_px(x_m: float, y_m: float,
 
 
 def draw_pitch_radar(
-    player_positions: List[Dict],
+    player_positions: list[dict],
     canvas_w: int = RADAR_W,
     canvas_h: int = RADAR_H,
     margin: int = RADAR_MARGIN,
-    frame_number: Optional[int] = None,
-    timestamp: Optional[float] = None,
-    player_trails: Optional[Dict[int, List[Tuple[float, float]]]] = None
+    frame_number: int | None = None,
+    timestamp: float | None = None,
+    player_trails: dict[int, list[tuple[float, float]]] | None = None
 ) -> np.ndarray:
     """
     Draws the 2D tactical radar frame: top-down pitch with colored player dots and motion trails.

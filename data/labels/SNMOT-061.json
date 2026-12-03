@@ -1,0 +1,51 @@
+{
+ "clip": "SNMOT-061",
+ "fps": 25.0,
+ "n_frames": 750,
+ "marks": [
+  {
+   "frame": 1,
+   "key": "2"
+  },
+  {
+   "frame": 34,
+   "key": "1"
+  },
+  {
+   "frame": 95,
+   "key": "P"
+  },
+  {
+   "frame": 142,
+   "key": "P"
+  },
+  {
+   "frame": 334,
+   "key": "P"
+  },
+  {
+   "frame": 422,
+   "key": "0"
+  },
+  {
+   "frame": 467,
+   "key": "2"
+  },
+  {
+   "frame": 482,
+   "key": "0"
+  },
+  {
+   "frame": 631,
+   "key": "1"
+  },
+  {
+   "frame": 631,
+   "key": "P"
+  },
+  {
+   "frame": 707,
+   "key": "P"
+  }
+ ]
+}

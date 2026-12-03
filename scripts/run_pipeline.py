@@ -30,7 +30,7 @@ def main():
     ap.add_argument("--tag", default="ft1280", help="detection-cache tag (change when the model changes)")
     ap.add_argument("--device", default="mps")
     ap.add_argument("--homography", default=None, help="optional manual first-frame homography json")
-    ap.add_argument("--video", action="store_true", help="also render the phase-14 broadcast video")
+    ap.add_argument("--video", action="store_true", help="also render the annotated broadcast video")
     ap.add_argument("--no_viewer", action="store_true", help="accepted for compatibility")
     a = ap.parse_args()
 
@@ -38,7 +38,7 @@ def main():
     cfg = PipelineConfig(model=a.model, tag=a.tag, device=a.device, H_init=a.homography)
     run_sequence(a.seq_dir, out_root=a.output_dir, cfg=cfg)
     if a.video:
-        subprocess.run([sys.executable, "scripts/phase14_ultimate_video.py", "--seq_dir", a.seq_dir,
+        subprocess.run([sys.executable, "scripts/render_video.py", "--seq_dir", a.seq_dir,
                         "--output_dir", a.output_dir, "--no_viewer"], cwd=project_root, check=True)
 
 
