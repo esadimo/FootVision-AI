@@ -282,7 +282,7 @@ def player_stats(sm: pd.DataFrame, events: pd.DataFrame, fps: float = 25.0, min_
     passes = events[events.event_type == "Pass"].from_player.value_counts() if len(events) else pd.Series(dtype=int)
     for tid, g in sm.groupby("track_id"):
         g = g.dropna(subset=["sx"])
-        if len(g) < fps * min_seconds:
+        if len(g) < fps * min_seconds or ("role" in g and g.role.iloc[0] == "other"):
             continue
         dist = 0.0
         for _, s in g.groupby("segment"):

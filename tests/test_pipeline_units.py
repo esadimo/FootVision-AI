@@ -267,20 +267,39 @@ def test_appearance_split_cuts_where_the_person_changes():
     assert abs(cut - f[20]) <= 3
 
 
-def test_refine_officials_relabels_teamless_on_pitch_tracks_only():
-    from src.pipeline.roles_teams import refine_officials
-    def trk(tid, x, y, n=40):
-        return pd.DataFrame({"frame": np.arange(1, n + 1), "track_id": tid, "pitch_x": x, "pitch_y": y})
-    t = pd.concat([trk(1, 50, 30), trk(2, 50, 30), trk(3, 5, 34), trk(4, 50, 80), trk(5, 60, 20)])
-    roles = {1: "player", 2: "player", 3: "player", 4: "player", 5: "player"}
-    team_of = {1: "", 2: "A", 3: "", 4: "", 5: ""}
-    kit = {1: 3.0, 2: 0.5, 3: 3.0, 4: 3.0, 5: 1.0}
-    out = refine_officials(t, roles, team_of, kit_dist=kit)
-    assert out[1] == "referee"          # distinct kit, midfield
-    assert out[2] == "player"           # has a team
-    assert out[3] == "player"           # inside the penalty area (keeper / player territory)
-    assert out[4] == "player"           # off the pitch (bench, staff)
-    assert out[5] == "player"           # kit too close to a team
+def test_officials_found_by_the_referees_kit():
+    from src.pipeline.roles_teams import assign_officials
+
+    def trk(tid, x, y, a=1, n=100, cls=0):
+        return pd.DataFrame({"frame": np.arange(a, a + n), "track_id": tid, "pitch_x": x, "pitch_y": y,
+                             "cls": cls, "conf": 0.9, "x1": 10.0 * tid, "y1": 0.0, "x2": 10.0 * tid + 8, "y2": 20.0})
+    ref_kit, bib, team = np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
+    t = pd.concat([trk(1, 50, 30, n=300),           # referee, midfield, own kit
+                   trk(2, 60, -1.0),                 # linesman: touchline, referee's kit
+                   trk(3, 70, -1.5),                 # substitute in a bib on the same touchline
+                   trk(4, 80, -2.0).assign(cls=lambda d: np.where(d.frame <= 20, 2, 0)),  # bib, detector: 20 % 'referee'
+                   trk(5, 40, 69.0),                 # player taking a throw-in, team kit
+                   trk(6, 45, -3.0, a=50),           # kit half-way between referee and teams
+                   trk(7, 30, 40, n=50),             # player
+                   trk(8, 50, -9.0),                 # staff far behind the touchline
+                   trk(9, 20, 74.0, cls=2)])         # official the detector is sure of, odd kit, behind the line
+    roles = {i: "player" for i in range(1, 10)}; roles[4] = roles[9] = "referee"
+    team_of = {1: "", 2: "", 3: "", 4: "", 5: "A", 6: "", 7: "B", 8: "", 9: ""}
+    feat = {1: ref_kit, 2: ref_kit + 0.05, 3: bib, 4: bib, 5: team, 6: ref_kit + 0.3, 7: team, 8: bib, 9: bib}
+    kd = {i: 0.5 if team_of[i] else 2.0 for i in range(1, 10)}    # team players sit close to their kit
+    out = assign_officials(t, roles, team_of, feat, spread=0.5, kit_dist=kd)
+    assert out[1] == "referee" and out[2] == "referee"
+    assert out[3] == "other" and out[4] == "other"      # warm-up bibs are not officials
+    assert out[5] == "player" and out[7] == "player"
+    assert out[6] == "player"                           # ambiguous kit: left as it was
+    assert out[8] == "other"                            # far off the pitch
+    assert out[9] == "referee"                          # the detector's sure 'referee' is never demoted
+    # no referee visible: kit can't decide, so one person per overlapping touchline group stays an official
+    sub = t[t.track_id != 1]
+    out = assign_officials(sub, {k: v for k, v in roles.items() if k != 1}, team_of, feat, spread=0.5, kit_dist=kd)
+    group = [out[k] for k in (2, 3, 4, 6)]
+    assert group.count("referee") == 1 and group.count("other") == 3
+    assert out[5] == "player"
 
 
 def test_demote_goalkeepers_one_per_goal_and_not_in_midfield():

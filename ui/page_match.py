@@ -70,16 +70,21 @@ ball = load_csv(os.path.join(d, "ball.csv"))
 def pitch_fig(L, W):
     f = go.Figure()
     line = dict(color="rgba(255,255,255,0.85)", width=2)
-    shapes = [dict(type="rect", x0=0, y0=0, x1=L, y1=W, line=line),
+    R = 6.0   # run-off area around the pitch, so linesmen and throw-ins show where they are
+    shapes = [dict(type="rect", x0=-R, y0=-R, x1=L + R, y1=W + R, line=dict(width=0), fillcolor="#2c5a31", layer="below"),
+              dict(type="rect", x0=0, y0=0, x1=L, y1=W, line=dict(width=0), fillcolor="#3a7d3a", layer="below"),
+              dict(type="rect", x0=0, y0=0, x1=L, y1=W, line=line),
               dict(type="line", x0=L / 2, y0=0, x1=L / 2, y1=W, line=line),
               dict(type="circle", x0=L / 2 - 9.15, y0=W / 2 - 9.15, x1=L / 2 + 9.15, y1=W / 2 + 9.15, line=line)]
     for x0, x1 in ((0, 16.5), (L - 16.5, L)):
         shapes.append(dict(type="rect", x0=x0, y0=W / 2 - 20.16, x1=x1, y1=W / 2 + 20.16, line=line))
     for x0, x1 in ((0, 5.5), (L - 5.5, L)):
         shapes.append(dict(type="rect", x0=x0, y0=W / 2 - 9.16, x1=x1, y1=W / 2 + 9.16, line=line))
-    f.update_layout(shapes=shapes, plot_bgcolor="#3a7d3a", height=470, margin=dict(l=10, r=10, t=10, b=10),
-                    xaxis=dict(range=[-4, L + 4], showgrid=False, zeroline=False, visible=False),
-                    yaxis=dict(range=[W + 4, -4], showgrid=False, zeroline=False, visible=False,
+    for gx, d in ((0, -1.5), (L, 1.5)):
+        shapes.append(dict(type="rect", x0=gx, y0=W / 2 - 3.66, x1=gx + d, y1=W / 2 + 3.66, line=line))
+    f.update_layout(shapes=shapes, plot_bgcolor="#1b1f1b", height=490, margin=dict(l=10, r=10, t=10, b=10),
+                    xaxis=dict(range=[-R, L + R], showgrid=False, zeroline=False, visible=False),
+                    yaxis=dict(range=[W + R, -R], showgrid=False, zeroline=False, visible=False,
                                scaleanchor="x"),
                     legend=dict(orientation="h", y=-0.02))
     return f
@@ -95,15 +100,16 @@ with tab_p:
         g = tracks[tracks.frame == fr].dropna(subset=["sx"])
         fig = pitch_fig(L, W)
         for (role, team), q in g.groupby(["role", "team"]):
-            name = {"referee": "Referee"}.get(role, (("GK " if role == "goalkeeper" else "") + f"Team {team}")
-                                              if team else role.title())
+            name = {"referee": "Referee", "other": "Other (bench, staff)"}.get(
+                role, (("GK " if role == "goalkeeper" else "") + f"Team {team}") if team else role.title())
             col = "#eda100" if role == "referee" else TEAM_COL.get(team, "#898781")
-            fig.add_trace(go.Scatter(x=q.sx, y=q.sy, mode="markers+text", name=name,
+            fig.add_trace(go.Scatter(x=q.sx.clip(-5.5, L + 5.5), y=q.sy.clip(-5.5, W + 5.5), mode="markers+text", name=name,
                                      text=q.track_id.astype(str), textposition="top center",
                                      textfont=dict(color="white", size=10),
                                      marker=dict(size=14 if role == "goalkeeper" else 11, color=col,
                                                  symbol="diamond" if role == "goalkeeper" else "circle",
-                                                 line=dict(color="white", width=1))))
+                                                 line=dict(color="white", width=1)),
+                                     visible="legendonly" if role == "other" else True))
         if ball is not None:
             b = ball[ball.frame == fr].dropna(subset=["bx"])
             if len(b):

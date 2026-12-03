@@ -220,7 +220,7 @@ def write_legacy(seq, out_root, sm, ball, poss, events, stats, shape, H, fps):
     """Files with the phase-script names read by scripts/render_video.py."""
     n = seq.name
     lab = sm.apply(lambda r: ("GK " if r.role == "goalkeeper" else "") + (f"Team {r.team}" if r.team else
-                   ("Referee" if r.role == "referee" else "Staff/GK")), axis=1)
+                   ("Referee" if r.role == "referee" else "Other" if r.role == "other" else "Staff/GK")), axis=1)
     pd.DataFrame({"frame_number": sm.frame, "timestamp_s": ((sm.frame - 1) / fps).round(4), "track_id": sm.track_id,
                   "team_label": lab, "bbox_x1": sm.x1.round().astype(int), "bbox_y1": sm.y1.round().astype(int),
                   "bbox_x2": sm.x2.round().astype(int), "bbox_y2": sm.y2.round().astype(int),
@@ -261,16 +261,20 @@ def write_kit_profile(seq, out_root, sm, read, per_team: int = 60):
         if rows.empty:
             continue
         rows = rows.sample(min(per_team, len(rows)), random_state=0)
-        px = []
+        px, green = [], []
         for _, r in rows.iterrows():
             c = jersey_crop(read(int(r.frame)), r.x1, r.y1, r.x2, r.y2)
             if c is None:
                 continue
             hsv = cv2.cvtColor(c, cv2.COLOR_BGR2HSV).reshape(-1, 3)
-            grass = (hsv[:, 0] >= 32) & (hsv[:, 0] <= 85) & (hsv[:, 1] >= 60)
-            px.append(c.reshape(-1, 3)[~grass])
+            px.append(c.reshape(-1, 3))
+            green.append((hsv[:, 0] >= 32) & (hsv[:, 0] <= 85) & (hsv[:, 1] >= 60))
         if px:
-            colours[f"Team {tm}"] = [int(v) for v in np.median(np.concatenate(px), axis=0)]
+            px, green = np.concatenate(px), np.concatenate(green)
+            # the torso crop is mostly shirt: if most of it looks like grass, the kit is green
+            if 0 < green.mean() < 0.5:
+                px = px[~green]
+            colours[f"Team {tm}"] = [int(v) for v in np.median(px, axis=0)]
             colours[f"GK Team {tm}"] = [0, 140, 255] if tm == "A" else [255, 200, 0]
     json.dump({"is_fitted": True, "team_colors_bgr": colours, "source": "src.pipeline.run"},
               open(os.path.join(out_root, f"{seq.name}_kit_profile.json"), "w"), indent=2)

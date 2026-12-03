@@ -1,204 +1,128 @@
 """
-src.visualization.pitch_plots — Composite broadcast + 2D radar frame renderer.
+src.visualization.pitch_plots — EA FC-style minimap: a top-down pitch with its run-off area,
+blended onto the broadcast frame.
+
+The pitch is drawn with a strip of `runoff` metres around it (darker green), so linesmen, players
+taking throw-ins and anyone just off the pitch appear where they are instead of being pinned to
+the touchline.  Positions further out are clamped to the edge of that strip.
 """
 
+from __future__ import annotations
 
 import cv2
 import numpy as np
 
-from src.calibration.pitch_model import PITCH_LENGTH, PITCH_WIDTH, draw_pitch
+from src.calibration.pitch_model import (
+    CENTER_CIRCLE_RADIUS,
+    GOAL_AREA_DEPTH,
+    GOAL_AREA_WIDTH,
+    GOAL_WIDTH,
+    PENALTY_BOX_DEPTH,
+    PENALTY_BOX_WIDTH,
+    PENALTY_SPOT_DIST,
+    PITCH_LENGTH,
+    PITCH_WIDTH,
+)
 
-# ─── Team Colors for 2D Radar Dots ───────────────────────────────────────────
-TEAM_DOT_COLORS: dict[str, tuple[int, int, int]] = {
-    "Team A":    (200, 200, 255),   # Light red/white (navy-white kit)
-    "Team B":    (50,  200,  50),   # Green
-    "GK Team A": (0,   140, 255),   # Orange — GK Team A
-    "GK Team B": (255, 200,   0),   # Cyan-blue — GK Team B
-    "Referee":   (0,   215, 255),   # Yellow
-    "Staff/GK":  (128, 128, 128),   # Gray
-    "Unknown":   (180, 180, 180),   # Light gray
-}
-
-TEAM_TEXT_COLORS: dict[str, tuple[int, int, int]] = {
-    "Team A":    (200, 200, 255),
-    "Team B":    (80,  255,  80),
-    "GK Team A": (0,   160, 255),
-    "GK Team B": (255, 210,  50),
-    "Referee":   (0,   215, 255),
-    "Staff/GK":  (150, 150, 150),
-    "Unknown":   (200, 200, 200),
-}
-
-# Radar canvas dimensions
-RADAR_W = 700
-RADAR_H = 460
-RADAR_MARGIN = 20   # pixels of padding inside radar canvas
-
-# Player dot radius on radar
-DOT_RADIUS = 6
-DOT_BORDER  = 1
+RUNOFF_M = 6.0
+PANEL = (24, 26, 24)
+RUNOFF = (40, 74, 44)
+GRASS = (52, 112, 60)
+GRASS_STRIPE = (58, 122, 66)
+LINE = (232, 236, 232)
+REFEREE = (30, 30, 30)
 
 
-def _meters_to_radar_px(x_m: float, y_m: float,
-                         w: int = RADAR_W, h: int = RADAR_H,
-                         margin: int = RADAR_MARGIN) -> tuple[int, int]:
-    """Converts pitch meter coordinates to radar canvas pixel coordinates."""
-    usable_w = w - 2 * margin
-    usable_h = h - 2 * margin
-    px = int(margin + np.clip(x_m / PITCH_LENGTH, 0, 1) * usable_w)
-    py = int(margin + np.clip(y_m / PITCH_WIDTH,  0, 1) * usable_h)
-    return (px, py)
+def distinct_colour(colour, avoid, fallback=REFEREE, min_dist: float = 90.0):
+    """`colour` unless it is too close (BGR distance) to any colour in `avoid`; then `fallback`."""
+    c = np.array(colour, float)
+    if any(np.linalg.norm(c - np.array(a, float)) < min_dist for a in avoid):
+        return tuple(int(v) for v in fallback)
+    return tuple(int(v) for v in colour)
 
 
-def draw_pitch_radar(
-    player_positions: list[dict],
-    canvas_w: int = RADAR_W,
-    canvas_h: int = RADAR_H,
-    margin: int = RADAR_MARGIN,
-    frame_number: int | None = None,
-    timestamp: float | None = None,
-    player_trails: dict[int, list[tuple[float, float]]] | None = None
-) -> np.ndarray:
+def vivid(colour, min_s: float = 0.65, min_v: float = 0.8) -> tuple[int, int, int]:
+    """A kit's median colour is often dull (shirt mixed with shorts, shadow); for display, raise the
+    saturation and brightness of coloured kits (white / black / grey kits are left alone)."""
+    hsv = cv2.cvtColor(np.uint8([[colour]]), cv2.COLOR_BGR2HSV)[0, 0].astype(float)
+    if hsv[1] >= 0.15 * 255:
+        hsv[1] = max(hsv[1], min_s * 255); hsv[2] = max(hsv[2], min_v * 255)
+    return tuple(int(v) for v in cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0])
+
+
+def minimap_size(width: int, pitch_len: float = PITCH_LENGTH, pitch_wid: float = PITCH_WIDTH,
+                 runoff: float = RUNOFF_M) -> tuple[int, int]:
+    return width, int(round(width * (pitch_wid + 2 * runoff) / (pitch_len + 2 * runoff)))
+
+
+def draw_minimap(img: np.ndarray, people: list[dict], ball: tuple[float, float] | None = None,
+                 x0: int = 0, y0: int = 0, width: int = 480, pitch_len: float = PITCH_LENGTH,
+                 pitch_wid: float = PITCH_WIDTH, runoff: float = RUNOFF_M, alpha: float = 0.85,
+                 ss: int = 2) -> tuple[int, int, int, int]:
     """
-    Draws the 2D tactical radar frame: top-down pitch with colored player dots and motion trails.
-
-    Parameters
-    ----------
-    player_positions : list of dicts
-        Each dict must have keys:
-            'track_id'   : int
-            'team_label' : str
-            'pitch_x'    : float (pitch X coordinate in meters)
-            'pitch_y'    : float (pitch Y coordinate in meters)
-    canvas_w, canvas_h : int
-        Dimensions of the radar canvas.
-    margin : int
-        Padding in pixels around the radar drawing area.
-    frame_number : int, optional
-    timestamp : float, optional
-    player_trails : dict of {track_id: [(x_m, y_m), ...]}, optional
-        Recent pitch coordinates history for rendering movement trails.
-
-    Returns
-    -------
-    np.ndarray
-        BGR radar canvas.
+    Blend the minimap onto `img` in place with its top-left corner at (x0, y0).
+    people: dicts with pitch_x, pitch_y (metres), colour (BGR), and optionally ring (BGR outline,
+            e.g. for goalkeepers / the player on the ball) and big (bool).
+    ball  : (x, y) in metres, or None.
+    Returns the panel rectangle (x0, y0, x1, y1).
     """
-    # Draw base pitch
-    radar = draw_pitch(canvas_w, canvas_h, line_thickness=1)
+    L, W, R = pitch_len, pitch_wid, runoff
+    w, h = minimap_size(width, L, W, R)
+    S = width * ss / (L + 2 * R)                       # canvas pixels per metre (supersampled)
+    cv = np.full((h * ss, w * ss, 3), PANEL, np.uint8)
 
-    # 1. Draw motion trails if provided
-    if player_trails is not None:
-        for tid, trail in player_trails.items():
-            if len(trail) < 2:
-                continue
-            pts = [_meters_to_radar_px(xm, ym, canvas_w, canvas_h, margin) for xm, ym in trail]
-            for i in range(len(pts) - 1):
-                alpha = (i + 1) / len(pts)
-                thickness = 1 if alpha < 0.6 else 2
-                cv2.line(radar, pts[i], pts[i + 1], (180, 180, 180), thickness, cv2.LINE_AA)
+    def p(x, y):
+        x = min(max(x, -R + 0.8), L + R - 0.8); y = min(max(y, -R + 0.8), W + R - 0.8)
+        return int(round((x + R) * S)), int(round((y + R) * S))
 
-    # 2. Draw player dots
-    for p in player_positions:
-        x_m = p.get("pitch_x", None)
-        y_m = p.get("pitch_y", None)
-        label = p.get("team_label", "Unknown")
-        tid = p.get("track_id", -1)
+    lt = max(1, int(round(1.0 * ss)))
+    cv2.rectangle(cv, p(-R, -R), p(L + R, W + R), RUNOFF, -1)
+    # mowing stripes
+    n = 12
+    for i in range(n):
+        cv2.rectangle(cv, p(L * i / n, 0), p(L * (i + 1) / n, W), GRASS if i % 2 else GRASS_STRIPE, -1)
+    line = lambda a, b: cv2.line(cv, p(*a), p(*b), LINE, lt, cv2.LINE_AA)
+    rect = lambda a, b: cv2.rectangle(cv, p(*a), p(*b), LINE, lt, cv2.LINE_AA)
+    rect((0, 0), (L, W))
+    line((L / 2, 0), (L / 2, W))
+    cv2.circle(cv, p(L / 2, W / 2), int(CENTER_CIRCLE_RADIUS * S), LINE, lt, cv2.LINE_AA)
+    cv2.circle(cv, p(L / 2, W / 2), max(2, ss + 1), LINE, -1, cv2.LINE_AA)
+    for side in (0, 1):
+        gx = 0 if side == 0 else L
+        sgn = 1 if side == 0 else -1
+        rect((gx, (W - PENALTY_BOX_WIDTH) / 2), (gx + sgn * PENALTY_BOX_DEPTH, (W + PENALTY_BOX_WIDTH) / 2))
+        rect((gx, (W - GOAL_AREA_WIDTH) / 2), (gx + sgn * GOAL_AREA_DEPTH, (W + GOAL_AREA_WIDTH) / 2))
+        spot = (gx + sgn * PENALTY_SPOT_DIST, W / 2)
+        cv2.circle(cv, p(*spot), max(2, ss + 1), LINE, -1, cv2.LINE_AA)
+        # penalty arc: the part of the 9.15 m circle around the spot outside the box
+        half = np.degrees(np.arccos((PENALTY_BOX_DEPTH - PENALTY_SPOT_DIST) / CENTER_CIRCLE_RADIUS))
+        start = -half if side == 0 else 180 - half
+        cv2.ellipse(cv, p(*spot), (int(CENTER_CIRCLE_RADIUS * S),) * 2, 0, start, start + 2 * half, LINE, lt, cv2.LINE_AA)
+        # goal, drawn behind the line
+        rect((gx, (W - GOAL_WIDTH) / 2), (gx - sgn * 1.5, (W + GOAL_WIDTH) / 2))
+    for cx, cy, a0 in ((0, 0, 0), (L, 0, 90), (L, W, 180), (0, W, 270)):
+        cv2.ellipse(cv, p(cx, cy), (int(S),) * 2, 0, a0, a0 + 90, LINE, lt, cv2.LINE_AA)
 
-        if x_m is None or y_m is None:
+    r = int(round(max(6.0, 1.6 * S / ss) * ss))
+    for q in sorted(people, key=lambda q: q.get("big", False)):
+        x, y = q.get("pitch_x"), q.get("pitch_y")
+        if x is None or y is None or not (np.isfinite(x) and np.isfinite(y)):
             continue
-        if not (-2.0 <= x_m <= PITCH_LENGTH + 2.0 and -2.0 <= y_m <= PITCH_WIDTH + 2.0):
-            continue   # Out of bounds
+        c = p(x, y)
+        rr = int(r * 1.15) if q.get("big") else r
+        cv2.circle(cv, c, rr + ss, q.get("ring", (20, 20, 20)), -1, cv2.LINE_AA)
+        cv2.circle(cv, c, rr, tuple(int(v) for v in q["colour"]), -1, cv2.LINE_AA)
+    if ball is not None and all(np.isfinite(ball)):
+        c = p(*ball)
+        cv2.circle(cv, c, int(r * 0.6) + ss, (15, 15, 15), -1, cv2.LINE_AA)
+        cv2.circle(cv, c, int(r * 0.6), (255, 255, 255), -1, cv2.LINE_AA)
 
-        px, py = _meters_to_radar_px(x_m, y_m, canvas_w, canvas_h, margin)
-        color = TEAM_DOT_COLORS.get(label, TEAM_DOT_COLORS["Unknown"])
-
-        # Draw dot with white border
-        cv2.circle(radar, (px, py), DOT_RADIUS + DOT_BORDER, (255, 255, 255), -1, cv2.LINE_AA)
-        cv2.circle(radar, (px, py), DOT_RADIUS, color, -1, cv2.LINE_AA)
-
-        # Track ID label
-        cv2.putText(radar, str(tid), (px + DOT_RADIUS + 2, py + 4),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.28, (255, 255, 255), 1, cv2.LINE_AA)
-
-    # HUD: frame / time
-    if frame_number is not None or timestamp is not None:
-        hud_parts = []
-        if frame_number is not None:
-            hud_parts.append(f"Frame {frame_number}")
-        if timestamp is not None:
-            hud_parts.append(f"{timestamp:.2f}s")
-        hud_text = "  |  ".join(hud_parts)
-        cv2.putText(radar, hud_text, (margin, canvas_h - 8),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 200, 200), 1, cv2.LINE_AA)
-
-    # Legend
-    _draw_legend(radar, canvas_w, canvas_h, margin)
-
-    return radar
-
-
-def _draw_legend(canvas: np.ndarray, w: int, h: int, margin: int) -> None:
-    """Draws a compact legend in the top-left corner of the radar."""
-    legend_items = [
-        ("Team A",    TEAM_DOT_COLORS["Team A"]),
-        ("Team B",    TEAM_DOT_COLORS["Team B"]),
-        ("GK A",      TEAM_DOT_COLORS["GK Team A"]),
-        ("GK B",      TEAM_DOT_COLORS["GK Team B"]),
-        ("Referee",   TEAM_DOT_COLORS["Referee"]),
-        ("GK/Staff",  TEAM_DOT_COLORS["Staff/GK"]),
-    ]
-    x0, y0 = margin + 4, margin + 8
-    for i, (name, color) in enumerate(legend_items):
-        yy = y0 + i * 16
-        cv2.circle(canvas, (x0, yy), 5, color, -1)
-        cv2.putText(canvas, name, (x0 + 10, yy + 4),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.35, (255, 255, 255), 1, cv2.LINE_AA)
-
-
-def build_composite_frame(
-    broadcast_frame: np.ndarray,
-    radar_frame: np.ndarray,
-    target_height: int = 540,
-    divider_width: int = 4
-) -> np.ndarray:
-    """
-    Builds a side-by-side composite frame: broadcast (left) | radar (right).
-    Both sides are scaled to the same target_height.
-
-    Parameters
-    ----------
-    broadcast_frame : np.ndarray
-        Annotated broadcast frame (BGR).
-    radar_frame : np.ndarray
-        Radar canvas from draw_pitch_radar() (BGR).
-    target_height : int
-        Target pixel height for both panels.
-    divider_width : int
-        Width of the white divider line between panels.
-
-    Returns
-    -------
-    np.ndarray
-        Horizontally stacked composite frame.
-    """
-    # Scale broadcast to target_height
-    bh, bw = broadcast_frame.shape[:2]
-    b_scale = target_height / bh
-    broadcast_resized = cv2.resize(broadcast_frame,
-                                   (int(bw * b_scale), target_height),
-                                   interpolation=cv2.INTER_LINEAR)
-
-    # Scale radar to target_height
-    rh, rw = radar_frame.shape[:2]
-    r_scale = target_height / rh
-    radar_resized = cv2.resize(radar_frame,
-                               (int(rw * r_scale), target_height),
-                               interpolation=cv2.INTER_LINEAR)
-
-    # White divider
-    divider = np.ones((target_height, divider_width, 3), dtype=np.uint8) * 220
-
-    # Concatenate horizontally
-    composite = np.hstack([broadcast_resized, divider, radar_resized])
-    return composite
+    small = cv2.resize(cv, (w, h), interpolation=cv2.INTER_AREA)
+    H, Wd = img.shape[:2]
+    xa, ya, xb, yb = max(x0, 0), max(y0, 0), min(x0 + w, Wd), min(y0 + h, H)
+    if xb <= xa or yb <= ya:
+        return x0, y0, x0 + w, y0 + h
+    roi = img[ya:yb, xa:xb]
+    src = small[ya - y0:yb - y0, xa - x0:xb - x0]
+    img[ya:yb, xa:xb] = cv2.addWeighted(src, alpha, roi, 1 - alpha, 0)
+    return x0, y0, x0 + w, y0 + h

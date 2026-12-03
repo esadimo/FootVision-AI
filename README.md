@@ -161,6 +161,27 @@ Referees whose kit the detector never saw in training (e.g. the black kits of te
 are recovered from kit colour: a kit cluster that sits apart from both teams stays out of them, and such
 tracks on the pitch, outside the penalty areas, become officials (test referee recall 76% → 97%).
 
+**Officials vs. people around the pitch.** That rule also turned substitutes warming up in bibs, coaching
+staff and ball kids on the touchline into "referees" (or put them in a team). SoccerNet does not
+annotate them, so referee precision never showed it; `role_*_unannotated_tracks` in the evaluation now
+counts referee / player tracks that match no annotated person. `roles_teams.assign_officials` finds the
+referee first (well inside the pitch, in neither team's kit) and compares everyone at the touchline with
+his kit, relative to the team kits. Where that is decisive (e.g. a light-blue referee kit vs. yellow bibs)
+the kit alone picks the linesmen; otherwise a linesman is the one official-looking person on his stretch
+of touchline, while substitutes and staff stand in groups. Everyone else there gets role `other`: left
+out of teams, possession, player stats and the minimap, drawn with a thin grey box in the video, and kept
+from being stitched onto players. Re-assigning roles on the saved tracks of all 74 clips: on the 49
+test clips referee recall 0.951 → 0.953 and precision 0.961 → 0.966, with goalkeeper / player recall and
+team accuracy unchanged; unannotated referee / player tracks fall from 8 / 35 to 5 / 23 (validation:
+unchanged scores). On the 18 BAS clips 19 tracks become `other`; every changed track was checked by eye
+(warm-up groups and staff → `other`, missed flag linesmen → referee). Not yet caught: a substitute whose
+bib clusters with a team kit, and a manager standing alone in the technical area.
+
+**Minimap.** The video's 2D pitch is an EA FC-style minimap at the bottom centre: pitch with a 6 m
+run-off strip (linesmen and throw-ins appear off the pitch instead of pinned to the line), team kit
+colours, referees in a colour distinct from both teams, the ball in white and the player on the ball
+enlarged. The Match page's pitch view shows the same run-off strip.
+
 ### Data
 
 Download SoccerNet-Tracking with `uv run python scripts/download_soccernet.py` (`train.zip`, `test.zip`) and extract into
@@ -300,7 +321,7 @@ Build one understandable component at a time, verify its output, then connect it
 | 6 | Short-video detection | ✅ | Full sequence: 13,183 detections @ 9.4 FPS, CSV |
 | 7 | Player tracking | ✅ | ByteTrack IDs, trajectory trails, CSV, 7.9 FPS |
 | 8 | Team classification | ✅ | CIE-LAB K-Means + outlier rejection (Ref/GK), temporal voting |
-| 9 | Pitch calibration & 2D radar | ✅ | Homography projection, side-by-side tactical radar, pitch coords CSV |
+| 9 | Pitch calibration & 2D minimap | ✅ | Homography projection, EA FC-style minimap with run-off area, pitch coords CSV |
 | 10 | Ball detection & tracking | ✅ | Dedicated ball pipeline & missing state tracking |
 | 11 | Possession estimation | ✅ | Ball-to-player proximity & team possession timeline |
 | 12 | Pass detection | ✅ | Completed passes, turnovers, pass network arrows |

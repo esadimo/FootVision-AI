@@ -1,6 +1,8 @@
 """
-Render the annotated broadcast video for an analysed clip: boxes and IDs by team, ball, a pitch
-radar, possession bar, pass / turnover events and team shape.
+Render the annotated broadcast video for an analysed clip: boxes and IDs by team, ball, an
+EA FC-style minimap (pitch with its run-off area), possession bar, pass / turnover events and team
+shape.  People with role 'other' (substitutes warming up, staff) get a thin grey box and are left
+off the minimap.
 
 Reads the files src/pipeline/run.py writes to --output_dir (<seq>_phase9_pitch_coords.csv,
 _phase10_ball.csv, _phase11_possession.csv, _phase12_events.csv, _phase13_team_metrics.csv) and
@@ -26,7 +28,7 @@ import numpy as np
 
 from src.calibration.homography import get_homography_for_frame, load_homography, project_point
 from src.visualization.overlays import close_all_windows, show_frame
-from src.visualization.pitch_plots import draw_pitch_radar
+from src.visualization.pitch_plots import distinct_colour, draw_minimap, minimap_size, vivid
 
 FPS = 25.0
 
@@ -120,7 +122,7 @@ def draw_transparent_overlay(frame, x, y, w, h, color, alpha=0.6):
     rect = np.full(sub_img.shape, color, dtype=np.uint8)
     frame[y:y+h, x:x+w] = cv2.addWeighted(sub_img, 1 - alpha, rect, alpha, 0)
 
-def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_colors):
+def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_colors, dims=(105.0, 68.0)):
     h, w = frame.shape[:2]
     out = frame.copy()
 
@@ -128,12 +130,16 @@ def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_co
     TEAM_B_COLOR = kit_colors.get("Team B",    (80, 200, 80))
     GKA_COLOR    = kit_colors.get("GK Team A", (0,   140, 255))   # Orange
     GKB_COLOR    = kit_colors.get("GK Team B", (255, 200,   0))   # Cyan-blue
-    REF_COLOR    = kit_colors.get("Referee",   (0, 215, 255))
+    REF_COLOR    = distinct_colour(kit_colors.get("Referee", (0, 215, 255)), [TEAM_A_COLOR, TEAM_B_COLOR])
     STAFF_COLOR  = kit_colors.get("Staff/GK",  (128, 128, 128))
 
     # 1. Player Bboxes (Phase 8)
     for p in p8:
         team = p['team']
+        if team == "Other":       # substitutes warming up, staff: seen, but not part of the game
+            x1, y1, x2, y2 = map(int, p['bbox'])
+            cv2.rectangle(out, (x1, y1), (x2, y2), (110, 110, 110), 1)
+            continue
         if team == "Team A":
             color = TEAM_A_COLOR
         elif team == "Team B":
@@ -202,6 +208,9 @@ def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_co
         m_text = f"TEAM A: {shape('A')}   |   TEAM B: {shape('B')}"
         cv2.putText(out, m_text, (950, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200,200,200), 1, cv2.LINE_AA)
 
+    mw, mh = minimap_size(int(w * 0.25), *dims)
+    mx0, my0 = (w - mw) // 2, h - mh - 22
+
     # 5. Event Popups (Phase 12)
     if p12:
         evt = p12[0]
@@ -217,41 +226,31 @@ def render_dashboard(frame, f_num, p8, p10, p11, p12, p13, ball_trail, H, kit_co
 
         (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)
         ex = (w - tw) // 2
-        ey = h - 80
+        ey = my0 - 28
         cv2.rectangle(out, (ex - 15, ey - th - 15), (ex + tw + 15, ey + 15), bg, cv2.FILLED)
         cv2.rectangle(out, (ex - 15, ey - th - 15), (ex + tw + 15, ey + 15), (255,255,255), 2)
         cv2.putText(out, text, (ex, ey), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255,255,255), 2, cv2.LINE_AA)
 
-    # 7. 2D Minimap Radar
-    radar_players = []
+    # 7. Minimap (EA FC style): bottom centre, pitch with its run-off area
+    va, vb = vivid(TEAM_A_COLOR), vivid(TEAM_B_COLOR)
+    team_col = {"Team A": va, "Team B": vb, "GK Team A": va, "GK Team B": vb,
+                "Referee": distinct_colour(REF_COLOR, [va, vb])}
+    on_ball = p11['closest_id'] if p11['closest_id'] != -1 and p11['dist_m'] <= 2.5 else None
+    dots = []
     for p in p8:
-        radar_players.append({
-            'track_id': p['track_id'],
-            'team_label': p['team'],
-            'pitch_x': p['pitch'][0],
-            'pitch_y': p['pitch'][1]
-        })
-
-    # Project ball to pitch
-    if p10 and H is not None:
-        bx, by = p10
-        bx_m, by_m = project_point(H, bx, by)
-        radar_players.append({
-            'track_id': 9999,
-            'team_label': 'Referee', # Yellow dot for ball
-            'pitch_x': bx_m,
-            'pitch_y': by_m
-        })
-
-    # Draw radar (360x236)
-    minimap = draw_pitch_radar(radar_players, canvas_w=360, canvas_h=236, margin=10)
-    mh, mw = minimap.shape[:2]
-
-    # Place on bottom-left, just above the timeline
-    x_off = 20
-    y_off = h - mh - 25
-    out[y_off:y_off+mh, x_off:x_off+mw] = minimap
-    cv2.rectangle(out, (x_off, y_off), (x_off+mw, y_off+mh), (255,255,255), 1)
+        if p['team'] not in team_col:
+            continue                                   # 'Other' and unassigned people are not drawn
+        d = {'pitch_x': p['pitch'][0], 'pitch_y': p['pitch'][1], 'colour': team_col[p['team']]}
+        if p['team'].startswith("GK"):
+            d['ring'] = (255, 255, 255)
+        if p['team'] == "Referee":
+            d['ring'] = (0, 215, 255)
+        if p['track_id'] == on_ball:
+            d['ring'] = (255, 255, 255); d['big'] = True
+        dots.append(d)
+    ball_m = project_point(H, *p10) if (p10 and H is not None) else None
+    x0, y0, x1, y1 = draw_minimap(out, dots, ball_m, mx0, my0, mw, *dims)
+    cv2.rectangle(out, (x0, y0), (x1, y1), (200, 200, 200), 1)
 
     # 8. Timeline Bar
     bar_h = 10
@@ -284,6 +283,9 @@ def main():
 
     # Load kit colors from phase8 profile (fully generalized)
     kit_colors = load_kit_colors(os.path.join(args.output_dir, f"{seq}_kit_profile.json"))
+    import json
+    summ = os.path.join(args.output_dir, seq, "summary.json")
+    dims = tuple(json.load(open(summ)).get("pitch_dims") or (105.0, 68.0)) if os.path.exists(summ) else (105.0, 68.0)
 
     # Load all data
     d8  = load_phase9(os.path.join(args.output_dir, f"{seq}_phase9_pitch_coords.csv"))
@@ -329,7 +331,7 @@ def main():
         p12 = d12.get(fnum, [])
         p13 = d13.get(fnum, None)
 
-        final_frame = render_dashboard(frame, fnum, p8, p10, p11, p12, p13, ball_trail, H, kit_colors)
+        final_frame = render_dashboard(frame, fnum, p8, p10, p11, p12, p13, ball_trail, H, kit_colors, dims)
         writer.write(final_frame)
 
         if not args.no_viewer:

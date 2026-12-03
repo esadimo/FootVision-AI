@@ -158,11 +158,18 @@ def _matched_pairs(seq: Sequence, trk: pd.DataFrame, iou_thr: float = 0.5) -> pd
 
 def evaluate_roles(seq: Sequence, trk: pd.DataFrame) -> dict[str, float]:
     """Accuracy of predicted role ∈ {player, goalkeeper, referee} on matched GT people."""
-    m = _matched_pairs(seq, trk)
-    m = m[m.gt_role.isin(["player", "goalkeeper", "referee"])]
+    m_all = _matched_pairs(seq, trk)
+    m = m_all[m_all.gt_role.isin(["player", "goalkeeper", "referee"])]
     if m.empty:
         return {}
     out = {"role_acc": float((m.gt_role == m.pred_role).mean())}
+    # People SoccerNet does not annotate (substitutes warming up, staff, ball kids) should not be
+    # called players or officials: count predicted tracks (≥ 1 s) that match no annotated person.
+    n = trk.groupby("track_id").agg(n=("frame", "size"), role=("role", "first"))
+    hit = m_all.groupby("pred_track_id").size().reindex(n.index).fillna(0)
+    lone = n[(n.n >= 25) & (hit / n.n < 0.2)]
+    for r in ("player", "referee"):
+        out[f"{r}_unannotated_tracks"] = int((lone.role == r).sum())
     for r in ("player", "goalkeeper", "referee"):
         s = m[m.gt_role == r]
         if len(s):
